@@ -204,3 +204,42 @@
           assert:
             that:
               - ansible_failed_result.msg == 'Each proxy route needs a valid path and URL or legacy IP.'
+
+    - name: Identify the site using an obsolete files option
+      block:
+        - name: Try a site with the obsolete files option
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - servername: invalid-files
+                subZone: .admin
+                files: [settings.php]
+        - name: Fail if obsolete files option was accepted
+          fail:
+            msg: Obsolete files option was accepted.
+      rescue:
+        - name: Verify the error identifies the site and obsolete option
+          assert:
+            that:
+              - "'Invalid site definition for invalid-files.admin.' in ansible_failed_result.msg"
+              - "'The obsolete files option must be replaced with configuration.' in ansible_failed_result.msg"
+
+    - name: Identify an unnamed site
+      block:
+        - name: Try a site without a servername
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - type: directory
+        - name: Fail if unnamed site was accepted
+          fail:
+            msg: Unnamed site was accepted.
+      rescue:
+        - name: Verify the error has a safe fallback for the missing name
+          assert:
+            that:
+              - "'Invalid site definition for <unnamed>.' in ansible_failed_result.msg"

@@ -21,7 +21,12 @@
       - site.state | default('present') != 'present' or site.files is not defined
       - site.state | default('present') != 'present' or site.proxy is not defined or (site.proxy is sequence and site.proxy is not string and site.proxy is not mapping)
       - site.state | default('present') != 'present' or site.access is not defined or site.access is mapping
-    fail_msg: "Invalid site definition. Use servers for placement and configuration for application files; see README.md."
+    fail_msg: >-
+      Invalid site definition for {{ site.servername | default('<unnamed>') }}{{ site.subZone | default('') }}.
+      Use servers for placement and configuration for application files; see README.md.
+      {% if site.state | default('present') == 'present' and site.files is defined %}
+      The obsolete files option must be replaced with configuration.
+      {% endif %}
 
 - name: Normalize site placement
   set_fact:
