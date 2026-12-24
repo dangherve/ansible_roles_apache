@@ -243,3 +243,78 @@
           assert:
             that:
               - "'Invalid site definition for <unnamed>.' in ansible_failed_result.msg"
+
+    - name: Identify duplicate site identifiers regardless of case or state
+      block:
+        - name: Try duplicate site identifiers
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - {servername: vpn, dbPass: test-secret}
+              - {servername: VPN, state: disabled}
+              - {servername: monitor, state: absent}
+              - {servername: monitor, state: disabled}
+              - {servername: unique}
+        - name: Fail if duplicate identifiers were accepted
+          fail:
+            msg: Duplicate identifiers were accepted.
+      rescue:
+        - name: Verify the diagnostic lists only duplicate identifiers
+          assert:
+            that:
+              - "ansible_failed_result.msg == 'Duplicate site identifiers: vpn, monitor'"
+
+    - name: Identify duplicate HTTPS aliases on active sites
+      block:
+        - name: Try colliding aliases from different site identifiers
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - {servername: camera, servers: [ca, fr], dbPass: test-secret}
+              - {servername: camera-ca, servers: [ca]}
+              - {servername: status, servers: [ca, fr]}
+              - {servername: STATUS-ca, servers: [ca]}
+              - {servername: unique, servers: [ca]}
+        - name: Fail if duplicate aliases were accepted
+          fail:
+            msg: Duplicate aliases were accepted.
+      rescue:
+        - name: Verify the diagnostic lists only colliding aliases
+          assert:
+            that:
+              - "ansible_failed_result.msg == 'Duplicate HTTPS aliases: camera-ca.example.com, status-ca.example.com'"
+
+    - name: Identify multiple active default sites
+      block:
+        - name: Try multiple default sites
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - {servername: vpn, default: true, dbPass: test-secret}
+              - {servername: monitor, subZone: .admin, default: true}
+              - {servername: paused, default: true, state: disabled}
+              - {servername: remote, default: true, servers: [fr]}
+        - name: Fail if multiple default sites were accepted
+          fail:
+            msg: Multiple default sites were accepted.
+      rescue:
+        - name: Verify the diagnostic lists only active default sites
+          assert:
+            that:
+              - "ansible_failed_result.msg == 'Multiple default sites: vpn, monitor.admin'"
+
+    - name: Allow aliases and default flags on inactive sites
+      include_role:
+        name: apache
+        tasks_from: prepare.yml
+      vars:
+        apache_vhosts:
+          - {servername: camera, servers: [ca, fr], default: true}
+          - {servername: camera-ca, servers: [ca], default: true, state: disabled}
+          - {servername: remote, servers: [fr], default: true}

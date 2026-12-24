@@ -28,15 +28,37 @@
     loop_var: site
     label: "{{ site.servername | default('unnamed') }}"
 
-- name: Check site identifiers and active HTTPS aliases
+- name: Check site identifiers are unique
   assert:
     that:
-      - _apache_plan | map(attribute='id') | unique | length == _apache_plan | length
+      - site_ids | unique | length == site_ids | length
+    fail_msg: >-
+      Duplicate site identifiers:
+      {% for name in site_ids | unique if (site_ids | map('lower') | select('equalto', name | lower) | list | length) > 1 -%}
+      {{ ', ' if not loop.first else '' }}{{ name }}
+      {%- endfor %}
+  vars:
+    site_ids: "{{ _apache_plan | map(attribute='id') | list }}"
+
+- name: Check active HTTPS aliases are unique
+  assert:
+    that:
       - _apache_names | unique | length == _apache_names | length
-      - _apache_plan | selectattr('enabled') | selectattr('default_site') | list | length <= 1
-    fail_msg: Duplicate site name, HTTPS alias or default site.
+    fail_msg: >-
+      Duplicate HTTPS aliases:
+      {% for name in _apache_names | unique if (_apache_names | map('lower') | select('equalto', name | lower) | list | length) > 1 -%}
+      {{ ', ' if not loop.first else '' }}{{ name }}
+      {%- endfor %}
   vars:
     _apache_names: "{{ _apache_plan | selectattr('enabled') | map(attribute='aliases') | flatten }}"
+
+- name: Check at most one active site is the default
+  assert:
+    that:
+      - default_sites | length <= 1
+    fail_msg: "Multiple default sites: {{ default_sites | join(', ') }}"
+  vars:
+    default_sites: "{{ _apache_plan | selectattr('enabled') | selectattr('default_site') | map(attribute='id') | list }}"
 
 - name: Calculate HTTP hostnames
   set_fact:
