@@ -1,4 +1,8 @@
 ---
+- name: Display current site
+  debug:
+    msg: "******************** {{ site.servername }} {{ site.subZone | default('') }} ********************"
+
 - name: Initialize site runtime data
   set_fact:
     _apache_previous: "{{ _apache_registry | selectattr('id', 'equalto', website.id) | first | default({}) }}"
