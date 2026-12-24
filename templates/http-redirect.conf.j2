@@ -1,0 +1,23 @@
+# Managed by Ansible
+<VirtualHost {{ apache_listen_ip }}:{{ apache_listen_port }}>
+    ServerName {{ _apache_host }}
+    DocumentRoot "{{ apache_acme_webroot }}"
+    Alias /.well-known/acme-challenge/ "{{ apache_acme_webroot }}/.well-known/acme-challenge/"
+    <Directory "{{ apache_acme_webroot }}">
+        AllowOverride None
+        Options None
+        Require all denied
+    </Directory>
+    <Directory "{{ apache_acme_webroot }}/.well-known/acme-challenge">
+        AllowOverride None
+        Options None
+        Require all granted
+    </Directory>
+    RewriteEngine On
+    RewriteRule ^/?\.well-known/acme-challenge/ - [L]
+{% if _apache_http_names %}
+    RewriteCond %{HTTP_HOST} ^({{ _apache_http_names | map('regex_escape') | join('|') }})(?::[0-9]+)?$ [NC]
+    RewriteRule ^ https://%1{% if apache_listen_port_ssl | int != 443 %}:{{ apache_listen_port_ssl }}{% endif %}%{REQUEST_URI} [R=301,L,NE]
+{% endif %}
+    RewriteRule ^ - [R=404,L]
+</VirtualHost>

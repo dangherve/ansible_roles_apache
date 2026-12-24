@@ -1,0 +1,17 @@
+---
+- name: Collect custom Apache directive names
+  set_fact:
+    _apache_directives: []
+- name: Count directive usage by site (ignore values and comments)
+  set_fact:
+    _apache_directives: "{{ _apache_directives + (site.extra_parameters | regex_findall('(?m)^\\s*([A-Za-z][A-Za-z0-9]+)\\s+') | unique | list) }}"
+  loop: "{{ _apache_plan | selectattr('enabled') | map(attribute='site') | selectattr('extra_parameters', 'defined') | list }}"
+  loop_control:
+    loop_var: site
+  no_log: true
+
+- name: Report repeated extra directives
+  debug:
+    msg: "{{ item }} appears in {{ _apache_directives | select('equalto', item) | list | length }} site configurations."
+  loop: "{{ _apache_directives | unique | sort }}"
+  when: _apache_directives | select('equalto', item) | list | length > 1

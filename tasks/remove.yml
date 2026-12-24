@@ -1,0 +1,42 @@
+---
+- name: Disable website virtual hosts
+  file:
+    path: "{{ apache_site_enabled_location }}/{{ removal.id }}{{ item }}"
+    state: absent
+  loop:
+    - .conf
+    - _ssl.conf
+    - -le-ssl.conf
+  notify: restart apache
+
+- name: Disable default HTTPS site link
+  file:
+    path: "{{ apache_site_enabled_location }}/000-{{ removal.id }}_ssl.conf"
+    state: absent
+  notify: restart apache
+
+- name: Inspect legacy default-site link
+  stat:
+    path: "{{ apache_site_enabled_location }}/000.conf"
+    follow: false
+  register: _apache_remove_default
+
+- name: Disable matching legacy default-site link
+  file:
+    path: "{{ apache_site_enabled_location }}/000.conf"
+    state: absent
+  when:
+    - _apache_remove_default.stat.islnk | default(false)
+    - _apache_remove_default.stat.lnk_source | basename == removal.id ~ '.conf'
+  notify: restart apache
+
+- name: Persist disabled state
+  copy:
+    dest: "{{ apache_registry_directory }}/{{ removal.id }}.json"
+    content: "{{ removal.record | combine({'enabled': false}) | to_nice_json }}\n"
+    mode: '0600'
+  when: removal.state == 'disabled' and removal.record | length > 0
+
+- name: Remove website resources
+  include_tasks: purge.yml
+  when: removal.state == 'absent'

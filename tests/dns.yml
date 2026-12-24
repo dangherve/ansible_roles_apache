@@ -1,0 +1,103 @@
+---
+# DNS fixtures: executable stubs emulate dig and capture nsupdate stdin.
+# No real DNS server or credentials are used.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create isolated temporary directory
+      tempfile:
+        state: directory
+        prefix: apache-dns-test-
+      register: fixture
+    - name: Test DNS reconciliation
+      block:
+        - name: Create DNS tools for this fixture
+          copy:
+            dest: "{{ fixture.path }}/{{ item.name }}"
+            content: "{{ item.content }}"
+            mode: '0755'
+          loop:
+            - name: dig
+              content: |
+                #!/bin/sh
+                printf ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\n;; flags: qr aa; QUERY: 1, ANSWER: 1\n'
+                printf 'monitor.example.com. 3600 IN CNAME %s.\n' "$DNS_FIXTURE_TARGET"
+            - name: nsupdate
+              content: |
+                #!/bin/sh
+                cat >> "$DNS_FIXTURE_OUTPUT"
+        - name: Reconcile identical record
+          include_role:
+            name: apache
+            tasks_from: dns.yml
+            apply:
+              environment:
+                PATH: "{{ fixture.path }}:{{ lookup('env', 'PATH') }}"
+                DNS_FIXTURE_TARGET: ca.example.com
+                DNS_FIXTURE_OUTPUT: "{{ fixture.path }}/updates"
+          vars:
+            dns_host: localhost
+            dns_names: [monitor.example.com]
+            dns_zone: example.com
+            dns_target: ca.example.com
+            dns_state: present
+        - name: Check identical record did not cause an update
+          stat:
+            path: "{{ fixture.path }}/updates"
+          register: unchanged_record
+        - name: Verify idempotent query
+          assert:
+            that: not unchanged_record.stat.exists
+        - name: Change existing primary target
+          include_role:
+            name: apache
+            tasks_from: dns.yml
+            apply:
+              environment:
+                PATH: "{{ fixture.path }}:{{ lookup('env', 'PATH') }}"
+                DNS_FIXTURE_TARGET: ca.example.com
+                DNS_FIXTURE_OUTPUT: "{{ fixture.path }}/updates"
+          vars:
+            dns_host: localhost
+            dns_names: [monitor.example.com]
+            dns_zone: example.com
+            dns_target: fr.example.com
+            dns_state: present
+        - name: Read DNS update transaction
+          slurp:
+            src: "{{ fixture.path }}/updates"
+          register: dns_transaction
+        - name: Verify delete and add are performed atomically
+          assert:
+            that:
+              - "'update delete monitor.example.com. CNAME' in dns_transaction.content | b64decode"
+              - "'update add monitor.example.com. 3600 CNAME fr.example.com.' in dns_transaction.content | b64decode"
+              - "'send' in dns_transaction.content | b64decode"
+        - name: Do not delete a record pointing to the other server
+          include_role:
+            name: apache
+            tasks_from: dns.yml
+            apply:
+              environment:
+                PATH: "{{ fixture.path }}:{{ lookup('env', 'PATH') }}"
+                DNS_FIXTURE_TARGET: fr.example.com
+                DNS_FIXTURE_OUTPUT: "{{ fixture.path }}/delete"
+          vars:
+            dns_host: localhost
+            dns_names: [monitor.example.com]
+            dns_zone: example.com
+            dns_target: ca.example.com
+            dns_state: absent
+        - name: Confirm no deletion of the other primary
+          stat:
+            path: "{{ fixture.path }}/delete"
+          register: not_deleted
+        - name: Verify DNS ownership was respected
+          assert:
+            that: not not_deleted.stat.exists
+      always:
+        - name: Remove test fixtures
+          file:
+            path: "{{ fixture.path }}"
+            state: absent

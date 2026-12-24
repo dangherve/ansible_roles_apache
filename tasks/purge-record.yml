@@ -1,0 +1,133 @@
+---
+- name: Calculate resources referenced elsewhere on this host
+  set_fact:
+    _apache_other_paths: "{{ ((_apache_registry | rejectattr('id', 'equalto', removal.id) | map(attribute='install_dir') | list) + (_apache_registry | rejectattr('id', 'equalto', removal.id) | map(attribute='document_root') | list) + (_apache_registry | rejectattr('id', 'equalto', removal.id) | map(attribute='link_target') | reject('equalto', '') | list) + (_apache_plan | rejectattr('id', 'equalto', removal.id) | rejectattr('state', 'equalto', 'absent') | map(attribute='install_dir') | list) + (_apache_plan | rejectattr('id', 'equalto', removal.id) | rejectattr('state', 'equalto', 'absent') | map(attribute='document_root') | list) + (_apache_plan | rejectattr('id', 'equalto', removal.id) | rejectattr('state', 'equalto', 'absent') | map(attribute='link_target') | reject('equalto', '') | list)) | unique | list }}"
+    _apache_other_databases: "{{ ((_apache_registry | rejectattr('id', 'equalto', removal.id) | map(attribute='database') | list) + (_apache_plan | rejectattr('id', 'equalto', removal.id) | rejectattr('state', 'equalto', 'absent') | map(attribute='site') | selectattr('db', 'defined') | map(attribute='db') | list)) | unique | list }}"
+  no_log: true
+
+- name: Inspect recorded installation
+  stat:
+    path: "{{ removal.record.install_dir }}"
+    follow: false
+  register: _apache_remove_install
+
+- name: Resolve installation parent without following the final link
+  command:
+    argv:
+      - realpath
+      - -m
+      - "{{ removal.record.install_dir | dirname }}"
+  register: _apache_remove_parent
+  changed_when: false
+  check_mode: false
+
+- name: Initialize shared installation check
+  set_fact:
+    _apache_shared_install: false
+
+- name: Detect installations contained in another site's directory
+  set_fact:
+    _apache_shared_install: true
+  loop: "{{ _apache_other_paths }}"
+  when: removal.record.install_dir.startswith(item.rstrip('/') ~ '/')
+
+- name: Determine permitted installation cleanup
+  set_fact:
+    _apache_delete_install: >-
+      {{ removal.record.owned_install | bool and
+         (apache_cleanup_roots | reject('equalto', '/') | reject('equalto', '') | list | length > 0) and
+         removal.record.install_dir.split('/') | intersect(['.', '..']) | length == 0 and
+         _apache_remove_parent.stdout == removal.record.install_dir | dirname and
+         not _apache_shared_install and
+         removal.record.install_dir not in _apache_other_paths and
+         _apache_other_paths | select('match', '^' ~ (removal.record.install_dir | regex_escape) ~ '/') | list | length == 0 and
+         (not _apache_remove_install.stat.exists or
+          ((removal.record.type == 'link' and _apache_remove_install.stat.islnk | default(false)) or
+           (removal.record.type != 'link' and _apache_remove_install.stat.isdir | default(false) and not (_apache_remove_install.stat.islnk | default(false))))) }}
+  when: removal.record.install_dir is defined
+
+# Match roots using an anchored regular expression, rather than a path substring.
+- name: Confirm installation is strictly within a configured cleanup root
+  set_fact:
+    _apache_delete_install: "{{ _apache_delete_install and removal.record.install_dir is match('^(?:' ~ (apache_cleanup_roots | reject('equalto', '/') | reject('equalto', '') | map('regex_replace', '/+$', '') | map('regex_escape') | join('|')) ~ ')/.+$') }}"
+  when: apache_cleanup_roots | reject('equalto', '/') | reject('equalto', '') | list | length > 0
+
+- name: Report preserved installation
+  debug:
+    msg: "Preserving {{ removal.record.install_dir }}: not role-owned, not within a cleanup root, symlink parent, or referenced by another site."
+  when:
+    - _apache_remove_install.stat.exists
+    - not _apache_delete_install
+
+- name: Stop role-owned Docker Compose project
+  docker_compose_v2:
+    project_src: "{{ removal.record.install_dir }}"
+    state: absent
+  when:
+    - removal.record.type == 'dockerGit'
+    - _apache_delete_install
+    - _apache_remove_install.stat.isdir | default(false)
+    - not (_apache_remove_install.stat.islnk | default(false))
+
+- name: Delete role-owned website installation
+  file:
+    path: "{{ removal.record.install_dir }}"
+    state: absent
+  when: _apache_delete_install
+
+- name: Report shared database preservation
+  debug:
+    msg: "Preserving database {{ removal.record.database }} because another site references it."
+  when:
+    - removal.record.owned_database | bool
+    - removal.record.database in _apache_other_databases
+
+- name: Delete role-owned unshared database
+  mysql_db:
+    name: "{{ removal.record.database }}"
+    state: absent
+    login_user: root
+    login_password: "{{ mysql_root_password }}"
+  when:
+    - removal.record.owned_database | bool
+    - removal.record.database | length > 0
+    - removal.record.database | lower not in ['mysql', 'information_schema', 'performance_schema', 'sys']
+    - removal.record.database not in _apache_other_databases
+  no_log: true
+
+- name: Find registered site logs including rotations
+  find:
+    paths: /var/log/apache2
+    patterns: "{{ removal.record.log_prefixes | map('regex_replace', '$', '*') | list }}"
+    file_type: file
+  register: _apache_remove_logs
+  when: removal.record.log_prefixes | length > 0
+
+- name: Delete registered site logs
+  file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ _apache_remove_logs.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Delete recorded DNS CNAMEs only when they still point to this host
+  include_tasks: dns.yml
+  loop: "{{ removal.record.dns_hosts }}"
+  loop_control:
+    loop_var: dns_host
+  vars:
+    dns_names: "{{ removal.record.dns_names }}"
+    dns_zone: "{{ removal.record.dns_zone }}"
+    dns_target: "{{ removal.record.dns_target }}"
+    dns_state: absent
+  when: removal.record.dns_names | length > 0
+
+- name: Remove managed resource record
+  file:
+    path: "{{ apache_registry_directory }}/{{ removal.id }}.json"
+    state: absent
+
+- name: Remove purged site from in-memory registry
+  set_fact:
+    _apache_registry: "{{ _apache_registry | rejectattr('id', 'equalto', removal.id) | list }}"

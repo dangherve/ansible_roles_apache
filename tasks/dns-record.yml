@@ -1,0 +1,58 @@
+---
+- name: Validate DNS update parameters
+  assert:
+    that:
+      - dns_fqdn is match('^[A-Za-z0-9][A-Za-z0-9.-]*\\.$')
+      - dns_target_fqdn is match('^[A-Za-z0-9][A-Za-z0-9.-]*\\.$')
+      - dns_zone is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
+      - dns_fqdn.lower().endswith('.' ~ dns_zone.lower().rstrip('.') ~ '.')
+
+- name: Query authoritative CNAME record
+  command:
+    argv:
+      - dig
+      - "@{{ apache_dns_server }}"
+      - "{{ dns_fqdn }}"
+      - CNAME
+      - +norecurse
+      - +noall
+      - +comments
+      - +answer
+      - +time=3
+      - +tries=2
+  delegate_to: "{{ dns_host }}"
+  register: _apache_dns_query
+  changed_when: false
+  check_mode: false
+  failed_when: >-
+    _apache_dns_query.rc != 0 or
+    not (_apache_dns_query.stdout is search('status: (NOERROR|NXDOMAIN),')) or
+    not (_apache_dns_query.stdout is search('flags: [^;]*\\baa\\b'))
+
+- name: Set existing DNS targets
+  set_fact:
+    _apache_dns_existing: "{{ _apache_dns_query.stdout | regex_findall('(?im)^\\S+\\s+\\d+\\s+IN\\s+CNAME\\s+(\\S+)') | map('lower') | list }}"
+    _apache_dns_ttls: "{{ _apache_dns_query.stdout | regex_findall('(?im)^\\S+\\s+(\\d+)\\s+IN\\s+CNAME\\s+\\S+') | map('int') | list }}"
+
+- name: Update DNS using existing key file
+  command:
+    argv:
+      - nsupdate
+      - -k
+      - "{{ apache_dns_key }}"
+      - -v
+    stdin: |
+      server {{ apache_dns_server }}
+      zone {{ dns_zone }}
+      {% if dns_state == 'present' %}
+      update delete {{ dns_fqdn }} CNAME
+      update add {{ dns_fqdn }} {{ apache_dns_ttl }} CNAME {{ dns_target_fqdn }}
+      {% else %}
+      update delete {{ dns_fqdn }} CNAME {{ dns_target_fqdn }}
+      {% endif %}
+      send
+  delegate_to: "{{ dns_host }}"
+  throttle: 1
+  when: >-
+    (dns_state == 'present' and (_apache_dns_existing != [dns_target_fqdn | lower] or _apache_dns_ttls != [apache_dns_ttl | int])) or
+    (dns_state == 'absent' and dns_target_fqdn | lower in _apache_dns_existing)

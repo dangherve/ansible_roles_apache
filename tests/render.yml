@@ -1,0 +1,127 @@
+---
+# Run without installing or changing Apache: ansible-playbook -i localhost, -c local tests/render.yml
+- hosts: localhost
+  gather_facts: false
+  vars:
+    hostname: ca
+    domain: example.com
+    apache_vhosts:
+      - servername: monitor
+        subZone: .admin
+        subDirectory: public
+        mainWebServer: ca
+        servers: [ca, fr]
+        type: directory
+        directory: /srv/monitor
+      - servername: ci
+        servers: [ca]
+        type: proxy
+        proxy:
+          - path: /
+            url: http://127.0.0.1:8001/
+      - servername: external
+        servers: [fr]
+      - servername: oldsite
+        state: absent
+      - servername: paused
+        state: disabled
+    apache_config_dir: /etc/apache2
+    apache_acme_webroot: /var/lib/apache-acme
+    apache_listen_port: 8080
+    apache_listen_port_ssl: 4443
+    apache_listen_ip: '*'
+    apache_options: "Indexes FollowSymLinks MultiViews"
+    apache_allow_override: None
+    apache_global_vhost_settings: "DirectoryIndex index.php index.html"
+    email: webmaster@example.com
+  tasks:
+    - name: Build local site plan
+      include_role:
+        name: apache
+        tasks_from: prepare.yml
+        public: true
+    - name: Check server selection, subZone, certificate and subDirectory
+      assert:
+        that:
+          - (_apache_plan | selectattr('enabled') | map(attribute='id') | list) == ['monitor.admin', 'ci']
+          - _apache_plan[0].certificate == 'monitor-ca.admin.example.com'
+          - _apache_plan[0].certificate_domains == ['monitor-ca.admin.example.com', 'monitor.admin.example.com']
+          - _apache_plan[0].document_root == '/srv/monitor/public'
+          - _apache_plan[1].certificate == 'ci.example.com'
+          - _apache_plan[1].certificate_domains == ['ci.example.com']
+    - name: Render redirects without touching server files
+      set_fact:
+        redirect: "{{ lookup('template', '../templates/http-redirect.conf.j2') }}"
+        ports: "{{ lookup('template', '../templates/ports.conf.j2') }}"
+    - name: Verify HTTP challenge exception, recognized hostnames and ports
+      assert:
+        that:
+          - "'<VirtualHost *:8080>' in redirect"
+          - "'Listen 8080' in ports"
+          - "'Listen 4443 https' in ports"
+          - "'https://%1:4443' in redirect"
+          - "'acme-challenge' in redirect"
+          - "'ci\\.example\\.com' in redirect"
+    - name: Render proxy and static site
+      set_fact:
+        static_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
+      vars:
+        website: "{{ _apache_plan[0] }}"
+        site: "{{ website.site }}"
+        _apache_proxies: []
+        _apache_access:
+          public_files: true
+          users: [{login: test, password: test}]
+          allowed_ips: [10.8.0.0/24]
+    - name: Render a dedicated browsing path
+      set_fact:
+        browse_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
+      vars:
+        website: "{{ _apache_plan[0] }}"
+        site: "{{ website.site }}"
+        _apache_proxies: []
+        _apache_access:
+          public_files: true
+          browse_path: /browse/
+          users: [{login: test, password: test}]
+          allowed_ips: [10.8.0.0/24]
+    - name: Render HTTPS reverse proxy
+      set_fact:
+        proxy_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
+      vars:
+        website: "{{ _apache_plan[1] }}"
+        site: "{{ website.site }}"
+        _apache_access: {}
+        _apache_proxies:
+          - {path: '/', url: 'https://backend.example.com/', websocket: true}
+          - {path: '/api/v1/ws', url: 'ws://127.0.0.1:8001/api/v1/ws', websocket: false}
+    - name: Verify generated virtual host configuration
+      assert:
+        that:
+          - "'<VirtualHost *:4443>' in static_conf"
+          - "'DocumentRoot \"/srv/monitor/public\"' in static_conf"
+          - "'Require expr \"-f %{REQUEST_FILENAME}\"' in static_conf"
+          - "'Require valid-user' in static_conf"
+          - "'Require ip 10.8.0.0/24' in static_conf"
+          - "'Options Indexes' in static_conf"
+          - "'Alias \"/browse\" \"/srv/monitor/public\"' in browse_conf"
+          - "'Options None' in browse_conf"
+          - "'Options +Indexes' in browse_conf"
+          - "'SSLProxyVerify require' in proxy_conf"
+          - "'upgrade=websocket' in proxy_conf"
+          - "proxy_conf.index('ProxyPass \"/api/v1/ws\"') < proxy_conf.index('ProxyPass \"/\"')"
+    - name: Build secondary-host site plan
+      include_role:
+        name: apache
+        tasks_from: prepare.yml
+        public: true
+      vars:
+        hostname: fr
+    - name: Check secondary host keeps global alias but requests only verifiable name
+      assert:
+        that:
+          - _apache_plan[0].certificate == 'monitor-fr.admin.example.com'
+          - _apache_plan[0].certificate_domains == ['monitor-fr.admin.example.com']
+          - "'monitor.admin.example.com' in _apache_plan[0].aliases"
+          - not _apache_plan[1].enabled
+          - _apache_plan[2].enabled

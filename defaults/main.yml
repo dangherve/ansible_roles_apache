@@ -1,91 +1,113 @@
 ---
-apache_enablerepo: ""
-
-apache_create_vhosts: true
-apache_vhosts_filename: "vhosts.conf"
-apache_vhosts_template: "vhosts.conf.j2"
-
-# On Debian/Ubuntu, a default virtualhost is included in Apache's configuration.
-# Set this to `true` to remove that default.
-apache_remove_default_vhost: false
-
-apache_global_vhost_settings: |
-  DirectoryIndex index.php index.html
-
+# Website declarations; see README.md for complete examples.
 apache_vhosts: []
-#  # Additional properties:
-  # 'serveradmin, serveralias, allow_override, options, extra_parameters'.
-#  - servername: "speed"
-#    documentroot: "/var/www/speed"
 
-apache_allow_override: "All"
-apache_options: "-Indexes +FollowSymLinks"
-
-apache_vhosts_ssl: []
-# Additional properties:
-# 'serveradmin, serveralias, allow_override, options, extra_parameters'.
-# - servername: "local.dev",
-#   documentroot: "/var/www/html",
-#   certificate_file: "/path/to/certificate.crt",
-#   certificate_key_file: "/path/to/certificate.key",
-#   # Optional.
-#   certificate_chain_file: "/path/to/certificate_chain.crt"
-
-#apache_ignore_missing_ssl_certificate: true
-
-
-letsencrypt_email: EMAIL
-email: EMAIL
-
-apache_vhosts_path: '{{ playbook_dir }}/templates/apache/'
-
+# Debian paths and listeners. Public ACME HTTP-01 still requires port 80.
 apache_config_dir: /etc/apache2
 apache_site_available_location: "{{ apache_config_dir }}/sites-available"
 apache_site_enabled_location: "{{ apache_config_dir }}/sites-enabled"
-
-apache_sites: []
-
 apache_dest_dir: /var/www
-
 apache_listen_ip: "*"
 apache_listen_port: 80
 apache_listen_port_ssl: 443
 
-apache_ssl_protocol: "All -SSLv2 -SSLv3"
-apache_ssl_cipher_suite: "AES256+EECDH:AES256+EDH"
+# Apache directory defaults (the previous HTTPS defaults are retained).
+apache_options: "Indexes FollowSymLinks MultiViews"
+apache_allow_override: "None"
+apache_global_vhost_settings: |
+  DirectoryIndex index.php index.html
+email: EMAIL
+letsencrypt_email: EMAIL
 
-# Only used on Debian/Ubuntu.
+# Certbot owns renewal; the role uses webroot for initial issuance.
+apache_acme_webroot: /var/lib/apache-acme
+apache_certbot_renewal: true
+# Optional systemd OnCalendar expression; empty uses the packaged schedule.
+apache_certbot_renewal_schedule: ""
+
+# Keep the old key-file-based DNS mechanism; DnsHost remains the inventory list
+# of authoritative DNS servers. Per-site webroot (legacy) or dns_manage: false
+# skips automatic DNS management.
+apache_dns_server: 127.0.0.1
+apache_dns_key: /etc/bind/rndc.key
+apache_dns_ttl: 3600
+
+# Extra server-wide packages; sites can also declare packages.
+apache_extra_packages: []
+apache_packages_state: present
 apache_mods_enabled:
-    - rewrite
-    - ssl
-    - userdir
-    - proxy
-    - proxy_ajp
-    - proxy_http
-    - rewrite
-    - deflate
-    - headers
-    - proxy_balancer
-    - proxy_connect
-    - proxy_html
-    - proxy_wstunnel
-
+  - rewrite
+  - ssl
+  - userdir
+  - proxy
+  - proxy_ajp
+  - proxy_http
+  - deflate
+  - headers
+  - proxy_balancer
+  - proxy_connect
+  - proxy_html
+  - proxy_wstunnel
+  - alias
+  - auth_basic
+  - authn_file
+  - authz_host
+  - authz_user
+  - authz_core
+  - autoindex
 apache_mods_disabled: []
 
-# Set initial apache state. Recommended values: `started` or `stopped`
 apache_state: started
-
-# Set apache state when configuration changes are made. Recommended values:
-# `restarted` or `reloaded`
 apache_restart_state: restarted
 
-# Apache package state; use `present` to make sure it's installed, or `latest`
-# if you want to upgrade or switch versions using a new repo.
-apache_packages_state: present
+# Managed-resource records contain paths/names only, never credentials.
+apache_registry_directory: /var/lib/ansible/apache/sites
+# DANGER: only enable with the complete authoritative site list on each host.
+# Removes obsolete, role-owned website data, databases, and logs.
+apache_purge_unmanaged_sites: false
+# Only role-owned paths strictly below these roots may be recursively removed.
+apache_cleanup_roots: ["{{ apache_dest_dir }}"]
+apache_analyze_extra_parameters: false
 
+# Examples:
+# apache_vhosts:
+#   - servername: website
+#     mainWebServer: ca
+#     servers: [ca, fr]             # unspecified: all eligible servers
+#     type: git
+#     project_repository: https://example.com/website.git
+#     repository_version: master
+#     git_force: true
+#     subDirectory: /public
+#     subZone: .services
+#     configuration:
+#       - path: settings.ini
+#         lines:
+#           - regexp: '^timezone='
+#             value: 'timezone=UTC'
+#       - path: /etc/website/settings.json
+#         content: '{{ website_settings | to_nice_json }}'
+#         sensitive: true
+#         mode: '0640'
+#     extra_parameters: |
+#       LimitRequestBody 104857600
+#   - servername: ci
+#     mainWebServer: ca
+#     servers: [ca]
+#     type: proxy
+#     proxy:
+#       - path: /
+#         url: http://127.0.0.1:8001/
+#         websocket: true
+#     access:
+#       allowed_ips: [10.8.0.0/24]
+#       users:
+#         - login: admin
+#           password: '{{ vault_apache_password }}'
+#   - servername: oldsite
+#     state: absent
 
-interface_list: []
-
-timezone: UTC
-
-
+# Migrate old apache/standalone lineages with Certbot reconfigure (requires
+# Certbot >= 2.3 and successful staging validation). Off avoids unexpected
+# ACME requests during migration; see README for legacy certificates.
+apache_certbot_migrate_existing: false

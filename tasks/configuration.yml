@@ -1,0 +1,80 @@
+---
+- name: Validate configuration operation
+  assert:
+    that:
+      - configuration.path is defined
+      - configuration.path is string
+      - configuration.path | length > 0
+      - (['replace', 'lines', 'blocks', 'template', 'content', 'source'] | intersect(configuration.keys() | list) | length) == 1
+    fail_msg: Specify path and exactly one configuration method.
+  no_log: true
+
+- name: Apply application configuration
+  block:
+    - name: Replace patterns
+      replace:
+        path: "{{ config_path }}"
+        regexp: "{{ item.regexp }}"
+        replace: >-
+          {{ item.value | string | replace('\\', '\\\\') }}
+        owner: "{{ configuration.owner | default(omit) }}"
+        group: "{{ configuration.group | default(omit) }}"
+        mode: "{{ configuration.mode | default(omit) }}"
+        backup: false
+      loop: "{{ configuration.replace | default([]) }}"
+
+    - name: Manage individual lines
+      lineinfile:
+        path: "{{ config_path }}"
+        regexp: "{{ item.regexp | default(omit) }}"
+        line: "{{ item.value }}"
+        insertafter: "{{ item.insertafter | default(omit) }}"
+        insertbefore: "{{ item.insertbefore | default(omit) }}"
+        create: "{{ configuration.create | default(false) }}"
+        owner: "{{ configuration.owner | default(omit) }}"
+        group: "{{ configuration.group | default(omit) }}"
+        mode: "{{ configuration.mode | default(omit) }}"
+        backup: false
+      loop: "{{ configuration.lines | default([]) }}"
+
+    - name: Manage configuration blocks
+      blockinfile:
+        path: "{{ config_path }}"
+        block: "{{ item.value }}"
+        marker: "{{ item.marker }}"
+        insertafter: "{{ item.insertafter | default(omit) }}"
+        insertbefore: "{{ item.insertbefore | default(omit) }}"
+        create: "{{ configuration.create | default(false) }}"
+        owner: "{{ configuration.owner | default(omit) }}"
+        group: "{{ configuration.group | default(omit) }}"
+        mode: "{{ configuration.mode | default(omit) }}"
+        backup: false
+      loop: "{{ configuration.blocks | default([]) }}"
+
+    - name: Render application template
+      template:
+        src: "{{ configuration.template if configuration.template.startswith('/') else playbook_dir ~ '/templates/' ~ configuration.template }}"
+        dest: "{{ config_path }}"
+        owner: "{{ configuration.owner | default(omit) }}"
+        group: "{{ configuration.group | default(omit) }}"
+        mode: "{{ configuration.mode | default(omit) }}"
+        backup: false
+      vars:
+        config: "{{ configuration.variables | default({}) }}"
+      when: configuration.template is defined
+
+    - name: Copy application configuration
+      copy:
+        src: "{{ (configuration.source if configuration.source.startswith('/') else (website.install_dir if configuration.remote_src | default(false) | bool else playbook_dir ~ '/files') ~ '/' ~ configuration.source) if configuration.source is defined else omit }}"
+        remote_src: "{{ configuration.remote_src | default(false) | bool }}"
+        content: "{{ configuration.content | default(omit) }}"
+        dest: "{{ config_path }}"
+        owner: "{{ configuration.owner | default(omit) }}"
+        group: "{{ configuration.group | default(omit) }}"
+        mode: "{{ configuration.mode | default(omit) }}"
+        backup: false
+      when: configuration.source is defined or configuration.content is defined
+  vars:
+    config_path: "{{ configuration.path if configuration.path.startswith('/') else website.install_dir ~ '/' ~ configuration.path }}"
+  no_log: "{{ configuration.sensitive | default(true) | bool }}"
+  diff: false

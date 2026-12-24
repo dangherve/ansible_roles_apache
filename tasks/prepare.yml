@@ -1,0 +1,43 @@
+---
+- name: Validate basic Apache settings
+  assert:
+    that:
+      - apache_vhosts is sequence
+      - apache_vhosts is not string
+      - apache_listen_port | int > 0
+      - apache_listen_port | int <= 65535
+      - apache_listen_port_ssl | int > 0
+      - apache_listen_port_ssl | int <= 65535
+      - apache_listen_port | int != apache_listen_port_ssl | int
+      - apache_state in ['started', 'stopped']
+      - apache_restart_state in ['restarted', 'reloaded']
+      - apache_cleanup_roots is sequence
+      - apache_cleanup_roots is not string
+      - apache_cleanup_roots | reject('match', '^/[^/].*') | list | length == 0
+    fail_msg: Invalid Apache inventory or listener settings.
+
+- name: Initialize local site plan
+  set_fact:
+    _apache_plan: []
+    _apache_host: "{{ hostname | default(inventory_hostname) }}"
+
+- name: Calculate website names and ownership on this host
+  include_tasks: prepare-site.yml
+  loop: "{{ apache_vhosts }}"
+  loop_control:
+    loop_var: site
+    label: "{{ site.servername | default('unnamed') }}"
+
+- name: Check site identifiers and active HTTPS aliases
+  assert:
+    that:
+      - _apache_plan | map(attribute='id') | unique | length == _apache_plan | length
+      - _apache_names | unique | length == _apache_names | length
+      - _apache_plan | selectattr('enabled') | selectattr('default_site') | list | length <= 1
+    fail_msg: Duplicate site name, HTTPS alias or default site.
+  vars:
+    _apache_names: "{{ _apache_plan | selectattr('enabled') | map(attribute='aliases') | flatten }}"
+
+- name: Calculate HTTP hostnames
+  set_fact:
+    _apache_http_names: "{{ _apache_plan | selectattr('enabled') | map(attribute='aliases') | flatten | unique | list }}"

@@ -1,61 +1,47 @@
 ---
-#3
-
-- name: default ServerName
+- name: Set default ServerName
   lineinfile:
-    dest: "{{ apache_server_root }}/apache2.conf"
-    backup: no
-    regexp: 'ServerName'
-    line: "ServerName {{ hostname }}"
+    path: "{{ apache_config_dir }}/apache2.conf"
+    regexp: '^\s*ServerName\s+'
+    line: "ServerName {{ _apache_host }}"
   notify: restart apache
 
-- name: Add utf8 charset
+- name: Add UTF-8 charset
   lineinfile:
-    dest: "{{ apache_server_root }}/conf-available/charset.conf"
-    backup: no
-    regexp: 'AddDefaultCharset'
+    path: "{{ apache_config_dir }}/conf-available/charset.conf"
+    regexp: '^\s*#?\s*AddDefaultCharset\b'
     line: 'AddDefaultCharset UTF-8'
   notify: restart apache
 
-- name: Enable Apache mods.
+- name: Configure Apache listening ports
+  template:
+    src: ports.conf.j2
+    dest: "{{ apache_config_dir }}/ports.conf"
+    mode: '0644'
+  notify: restart apache
+
+- name: Enable Apache modules
   apache2_module:
     state: present
     name: "{{ item }}"
-  with_items: "{{ apache_mods_enabled }}"
+  loop: "{{ apache_mods_enabled | unique }}"
   notify: restart apache
 
-- name: Disable Apache mods.
-  file:
-    path: "{{ apache_server_root }}/mods-enabled/{{ item }}"
+- name: Disable Apache modules
+  apache2_module:
     state: absent
-  with_items: "{{ apache_mods_disabled }}"
+    name: "{{ item }}"
+  loop: "{{ apache_mods_disabled | unique }}"
   notify: restart apache
 
-- name: htpasswd directory
+- name: Create required directories
   file:
-    path: "{{ apache_server_root }}/htpasswd"
+    path: "{{ item.path }}"
     state: directory
-
-#file with regexp pattern not working
-- name: remove all site
-  shell:
-   cmd: "rm {{ apache_server_root }}/sites-enabled/*.conf"
-  ignore_errors: yes
-  when: apache_reset is defined
-
-#NEED DETECT apache running standalone
-- name: Check apache2
-  shell: systemctl status apache2.service | grep Active | awk -v N=2 '{print $N}'
-  register: output
-
-- name: cerbot type apache
-  set_fact:
-    certbot_type:  "apache"
-    option: ""
-  when:  output.stdout == 'active'
-
-- name: cerbot type standalone
-  set_fact:
-    certbot_type:  "standalone"
-    option: "certonly"
-  when:  output.stdout != 'active'
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ apache_config_dir }}/htpasswd", group: www-data, mode: '0750'}
+    - {path: "{{ apache_acme_webroot }}/.well-known/acme-challenge", group: root, mode: '0755'}
+    - {path: "{{ apache_registry_directory }}", group: root, mode: '0700'}

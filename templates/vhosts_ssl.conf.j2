@@ -1,96 +1,84 @@
-<VirtualHost *:443>
+{% import 'access.conf.j2' as access with context %}
+# Managed by Ansible
+<VirtualHost {{ apache_listen_ip }}:{{ apache_listen_port_ssl }}>
     ServerAdmin {{ email }}
-    ServerName  {{ site.servername }}{{site.subZone |default('')}}
+    ServerName {{ website.certificate }}
+{% for name in website.aliases if name != website.certificate %}
+    ServerAlias {{ name }}
+{% endfor %}
+    SSLEngine on
+    SSLCertificateFile "/etc/letsencrypt/live/{{ website.certificate }}/fullchain.pem"
+    SSLCertificateKeyFile "/etc/letsencrypt/live/{{ website.certificate }}/privkey.pem"
 
-{% if site.noReplication is defined %}
-    ServerAlias {{ site.servername }}{{site.subZone |default('')}}.{{ domain }}
-{% elif site.main is defined %}
-    ServerAlias {{ domain }} {{ hostname }}{{site.subZone |default('')}}.{{ domain }}
+{{ apache_global_vhost_settings | indent(4, true) }}
+{% if _apache_proxies %}
+    ProxyRequests Off
+    ProxyPreserveHost {{ 'On' if site.proxy_preserve_host | default(false) | bool else 'Off' }}
+    RequestHeader set X-Forwarded-Proto "https"
+{% if _apache_proxies | selectattr('url', 'match', '^(https|wss)://') | list %}
+    SSLProxyEngine On
+{% if site.proxy_verify_tls | default(true) | bool %}
+    SSLProxyVerify require
+    SSLProxyCheckPeerName on
+    SSLProxyCheckPeerExpire on
+    SSLProxyCACertificateFile "{{ site.proxy_ca_file | default('/etc/ssl/certs/ca-certificates.crt') }}"
 {% else %}
-    ServerAlias {{ site.servername }}-{{ hostname }}{{site.subZone |default('')}}.{{ domain }} {{ site.servername }}{{site.subZone |default('')}}.{{ domain }}
+    SSLProxyVerify none
+    SSLProxyCheckPeerName off
+    SSLProxyCheckPeerExpire off
 {% endif %}
-
-{% if site.auth is defined %}
-    <Location />
-        AuthType {{ site.auth.type | default('Basic')}}
-        AuthName {{ site.auth.name | default('PASS')}}
-        AuthUserFile {{ apache_server_root }}/htpasswd/{{ site.servername }}
-        Require valid-user
-    </Location>
 {% endif %}
+{% for proxy in _apache_proxies | sort(attribute='path', reverse=true) %}
+    ProxyPass "{{ proxy.path }}" "{{ proxy.url }}"{% if proxy.websocket and proxy.url is match('^https?://') %} upgrade=websocket{% endif %}
 
-{% if site.cors is defined %}
-    <IfModule mod_headers.c>
-        Header set Access-Control-Allow-Origin "{{ site.cors }}"
-        Header set Vary "Origin"
-    </IfModule>
-{% endif %}
-
-{% if site.proxy is defined %}
-{% for proxy in site.proxy %}
-    ProxyPass {{ proxy.name }} {{ proxy.protocol|default("http") }}://{{ proxy.ip }}:{{ proxy.port|default("80") }}/
-    ProxyPassReverse {{ proxy.name }} {{ proxy.protocol|default("http") }}://{{ proxy.ip }}:{{ proxy.port|default("80") }}/
+    ProxyPassReverse "{{ proxy.path }}" "{{ proxy.url }}"
 {% endfor %}
 {% endif %}
-
-{% if site.type == "proxy" or site.type == "dockerGit" %}
-    RewriteEngine on
-    RewriteCond %{HTTP:Upgrade} websocket [NC]
-    RewriteCond %{HTTP:Connection} upgrade [NC]
-
-    RewriteRule ^/?(.*) "wss://{{ site.ip }}:{{ site.port }}/$1" [P,L]
-
-    SSLProxyEngine on
-    SSLProxyCheckPeerCN off
-    SSLProxyCheckPeerName off
-    SSLProxyCheckPeerExpire Off
-
-    ProxyPass /api/v1/ws ws://{{ site.ip }}:{{ site.port }}/api/v1/ws
-    ProxyPassReverse /api/v1/ws ws://{{ site.ip }}:{{ site.port }}/api/v1/ws
-
-{% if site.httpsNotSupported is defined %}
-    ProxyPass / http://{{ site.ip }}:{{ site.port }}/
-    ProxyPassReverse / http://{{ site.ip }}:{{ site.port }}/
-{% else %}
-    ProxyPass / https://{{ site.ip }}:{{ site.port }}/
-    ProxyPassReverse / https://{{ site.ip }}:{{ site.port }}/
-{% endif %}
-    ProxyRequests off
-    ProxyPreserveHost Off
-
-{% else %}
-    DocumentRoot {{ apache_document_root }}{{ site.servername }}
-
-    <Directory {{ apache_document_root }}{{ site.servername }}>
-        Options {{ site.indexes | default('Indexes')}} FollowSymLinks MultiViews
+{% if '/' not in (_apache_proxies | map(attribute='path') | list) %}
+    DocumentRoot "{{ website.document_root }}"
+    <Directory "{{ website.document_root }}">
+{% if _apache_access.public_files | default(false) | bool %}
+        Options {{ 'Indexes' if _apache_access.browse_path is not defined else 'None' }}
         AllowOverride None
-        Order allow,deny
-        allow from all
-
+        DirectoryIndex disabled
+{% if _apache_access.browse_path is defined %}
+        Require all granted
+{% else %}
+{{ access.authorized(_apache_access, true) }}
+{% endif %}
+{% else %}
+{% if site.options is defined %}
+        Options {{ site.options | join(' ') if site.options is not string else site.options }}
+{% elif site.indexes is defined %}
+        Options FollowSymLinks MultiViews{% if site.indexes | string | lower in ['true', 'yes', 'indexes'] %} Indexes{% endif %}
+{% else %}
+        Options {{ apache_options | join(' ') if apache_options is not string else apache_options }}
+{% endif %}
+        AllowOverride {{ site.allow_override | default(apache_allow_override) }}
+        Require all granted
+{% endif %}
     </Directory>
 {% endif %}
-    ErrorLog /var/log/apache2/error_ssl_{{ site.servername }}.log
-
-    # Possible values include: debug, info, notice, warn, error, crit,
-    # alert, emerg.
-    LogLevel warn
-
-    CustomLog /var/log/apache2/access_ssl_{{ site.servername }}.log combined
-
-    SSLEngine on
-
-{% if site.main is defined %}
-    SSLCertificateFile    /etc/letsencrypt/live/{{ hostname }}.{{ domain }}/fullchain.pem
-    SSLCertificateKeyFile /etc/letsencrypt/live/{{ hostname }}.{{ domain }}/privkey.pem
-{% elif site.noReplication is defined %}
-    SSLCertificateFile    /etc/letsencrypt/live/{{ site.servername }}{{site.subZone |default('')}}.{{ domain }}/fullchain.pem
-    SSLCertificateKeyFile /etc/letsencrypt/live/{{ site.servername }}{{site.subZone |default('')}}.{{ domain }}/privkey.pem
-{% else %}
-    SSLCertificateFile    /etc/letsencrypt/live/{{ site.servername }}-{{ hostname }}{{site.subZone |default('')}}.{{ domain }}/fullchain.pem
-    SSLCertificateKeyFile /etc/letsencrypt/live/{{ site.servername }}-{{ hostname }}{{site.subZone |default('')}}.{{ domain }}/privkey.pem
+{% if _apache_access.public_files | default(false) | bool and _apache_access.browse_path is defined %}
+    Alias "{{ _apache_access.browse_path.rstrip('/') }}" "{{ website.document_root }}"
+    <LocationMatch "^{{ _apache_access.browse_path.rstrip('/') | regex_escape }}(?:/|$)">
+        Options +Indexes
+        DirectoryIndex disabled
+{{ access.authorized(_apache_access) }}
+    </LocationMatch>
+{% elif not (_apache_access.public_files | default(false) | bool) and (_apache_access.users | default([]) or _apache_access.allowed_ips | default([])) %}
+    <Location />
+{{ access.authorized(_apache_access) }}
+    </Location>
 {% endif %}
-
-
-
+{% if site.cors is defined %}
+    Header set Access-Control-Allow-Origin "{{ site.cors }}"
+    Header merge Vary Origin
+{% endif %}
+{% if site.extra_parameters is defined %}
+{{ site.extra_parameters | indent(4, true) }}
+{% endif %}
+    ErrorLog "/var/log/apache2/error_ssl_{{ website.id }}.log"
+    LogLevel {{ site.log_level | default('warn') }}
+    CustomLog "/var/log/apache2/access_ssl_{{ website.id }}.log" combined
 </VirtualHost>
-

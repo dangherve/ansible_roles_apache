@@ -1,9 +1,7 @@
 ---
-#2
-
-- name: Update apt cache.
-  apt: update_cache=yes cache_valid_time=3600
-
-- name: install required package
-  apt: "name={{ apache_packages }} state={{ apache_packages_state }}"
-
+- name: Install required and optional packages
+  apt:
+    update_cache: true
+    cache_valid_time: 3600
+    name: "{{ (apache_packages + apache_extra_packages + (_apache_plan | selectattr('enabled') | map(attribute='site') | selectattr('packages', 'defined') | map(attribute='packages') | flatten) + (['mariadb-server', 'python3-pymysql'] if (_apache_plan | selectattr('enabled') | selectattr('primary', 'in', ['', _apache_host]) | map(attribute='site') | selectattr('db', 'defined') | list | length > 0) else [])) | unique | list }}"
+    state: "{{ apache_packages_state }}"

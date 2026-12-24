@@ -1,5 +1,11 @@
 ---
-- name: restart apache
+- name: Validate Apache configuration
+  command: apache2ctl configtest
+  changed_when: false
+  listen: restart apache
+
+- name: Apply validated Apache configuration
   service:
     name: "{{ apache_service }}"
     state: "{{ apache_restart_state }}"
+  listen: restart apache

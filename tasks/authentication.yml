@@ -1,0 +1,42 @@
+---
+- name: Inspect existing password file
+  stat:
+    path: "{{ apache_config_dir }}/htpasswd/{{ website.id }}"
+  register: _apache_auth_file
+
+- name: Read existing password usernames
+  slurp:
+    src: "{{ apache_config_dir }}/htpasswd/{{ website.id }}"
+  register: _apache_auth_existing
+  when: _apache_auth_file.stat.exists
+  no_log: true
+
+- name: Set site passwords
+  htpasswd:
+    path: "{{ apache_config_dir }}/htpasswd/{{ website.id }}"
+    name: "{{ item.login }}"
+    password: "{{ item.password | default(item.pass | default('')) }}"
+    owner: root
+    group: www-data
+    mode: '0640'
+    state: present
+  loop: "{{ _apache_access.users | default([]) }}"
+  no_log: true
+
+- name: Remove users no longer configured
+  htpasswd:
+    path: "{{ apache_config_dir }}/htpasswd/{{ website.id }}"
+    name: "{{ item }}"
+    state: absent
+    owner: root
+    group: www-data
+    mode: '0640'
+  loop: "{{ (_apache_auth_existing.content | default('') | b64decode).splitlines() | map('regex_replace', ':.*$', '') | difference(_apache_access.users | default([]) | map(attribute='login') | list) }}"
+  no_log: true
+  when: _apache_access.users | default([]) | length > 0
+
+- name: Remove unused password file
+  file:
+    path: "{{ apache_config_dir }}/htpasswd/{{ website.id }}"
+    state: absent
+  when: _apache_access.users | default([]) | length == 0

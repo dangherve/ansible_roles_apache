@@ -1,7 +1,5 @@
+---
 - name: Create and start services
-  community.docker.docker_compose_v2:
-        project_src: "{{ apache_dest_dir }}/{{ site.servername }}"
-        pull: always
-
-
-
+  docker_compose_v2:
+    project_src: "{{ website.install_dir }}"
+    pull: "{{ site.docker_pull | default('always') }}"

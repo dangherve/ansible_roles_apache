@@ -1,0 +1,138 @@
+---
+- name: Validate site definitions
+  assert:
+    that:
+      - site is mapping
+      - site.servername is defined
+      - site.servername is match('^[A-Za-z0-9][A-Za-z0-9-]*$')
+      - site.subZone | default('') is match('^(\.[A-Za-z0-9][A-Za-z0-9-]*)*$')
+      - site.state | default('present') in ['present', 'disabled', 'absent']
+      - site.servers is not defined or (site.servers is sequence and site.servers is not string and site.servers | length > 0 and site.servers | unique | length == site.servers | length)
+      - site.noReplication is not defined or site.servers is not defined
+      - not (site.noReplication | default(false) | bool) or site.mainWebServer is defined
+      - site.servername != '000-http-redirect'
+      - (site.servername ~ (site.subZone | default(''))) is not match('^000-')
+      - site.servername != '000-default'
+      - site.servername != '000'
+      - site.state | default('present') != 'present' or site.type | default('external') in ['external', 'directory', 'link', 'git', 'dockerGit', 'proxy']
+      - site.state | default('present') != 'present' or site.type | default('external') not in ['git', 'dockerGit'] or (site.project_repository is defined and site.repository_version is defined)
+      - site.state | default('present') != 'present' or site.type | default('external') != 'link' or site.directory is defined
+      - site.state | default('present') != 'present' or site.configuration is not defined or (site.configuration is sequence and site.configuration is not string)
+      - site.state | default('present') != 'present' or site.specific is not defined
+      - site.state | default('present') != 'present' or site.files is not defined
+      - site.state | default('present') != 'present' or site.proxy is not defined or (site.proxy is sequence and site.proxy is not string and site.proxy is not mapping)
+      - site.state | default('present') != 'present' or site.access is not defined or site.access is mapping
+    fail_msg: "Invalid site definition. Migrate specific/files to configuration; see README.md."
+
+- name: Normalize site placement
+  set_fact:
+    _apache_site_servers: "{{ site.servers | default([site.mainWebServer | default(_apache_host)] if site.noReplication | default(false) | bool else []) }}"
+    _apache_site_state: "{{ site.state | default('present') }}"
+    _apache_site_id: "{{ site.servername }}{{ site.subZone | default('') }}"
+    _apache_site_domain: "{{ site.domain | default(domain | default(site.zone | default(''))) }}"
+  no_log: true
+
+- name: Calculate per-host names
+  set_fact:
+    _apache_site_selected: "{{ _apache_site_servers | length == 0 or _apache_host in _apache_site_servers }}"
+    _apache_site_primary: "{{ site.mainWebServer | default(_apache_site_servers | first | default('') if _apache_site_servers | length == 1 else '') }}"
+    _apache_site_global: "{{ _apache_site_domain if site.main is defined and site.main | bool else _apache_site_id ~ '.' ~ _apache_site_domain }}"
+    _apache_site_host_name: "{{ (_apache_host if site.main is defined and site.main | bool else site.servername ~ '-' ~ _apache_host) ~ (site.subZone | default('')) ~ '.' ~ _apache_site_domain }}"
+    _apache_install_dir: "{{ site.directory | default(apache_dest_dir ~ '/' ~ site.servername) if site.type | default('external') == 'directory' else apache_dest_dir ~ '/' ~ site.servername }}"
+  no_log: true
+
+- name: Calculate certificate and aliases
+  set_fact:
+    _apache_site_certificate: "{{ _apache_site_global if _apache_site_servers | length == 1 and not (site.main is defined and site.main | bool) else _apache_site_host_name }}"
+    _apache_site_aliases: "{{ ([_apache_site_global] if _apache_site_servers | length == 1 and not (site.main is defined and site.main | bool) else [_apache_site_host_name, _apache_site_global]) | unique | list }}"
+    _apache_certificate_domains: "{{ ([_apache_site_global] if _apache_site_servers | length == 1 and not (site.main is defined and site.main | bool) else ([_apache_site_host_name] + ([_apache_site_global] if _apache_host == _apache_site_primary else []))) | unique | list }}"
+  no_log: true
+
+- name: Validate active site names and primary placement
+  assert:
+    that:
+      - _apache_site_primary == '' or _apache_site_servers | length == 0 or _apache_site_primary in _apache_site_servers
+      - _apache_site_domain is match('^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$')
+      - _apache_site_certificate is match('^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$')
+      - not (site.main is defined and site.main | bool) or _apache_site_primary != ''
+      - _apache_install_dir is match('^/[^\r\n"]+$')
+    fail_msg: Invalid domain, path or primary server.
+  when: _apache_site_state != 'absent' and _apache_site_selected
+
+- name: Check required deployment, proxy and database parameters
+  assert:
+    that:
+      - site.type | default('external') not in ['proxy', 'dockerGit'] or ('/' in explicit_paths) or (site.ip is defined and site.port is defined)
+      - site.db is not defined or (site.dbLogin is defined and site.dbPass is defined and mysql_root_password is defined)
+      - site.access is not defined or site.access.users is not defined or (site.access.users is sequence and site.access.users is not string and site.access.users is not mapping)
+    fail_msg: A root proxy, database or authentication definition is incomplete.
+  vars:
+    explicit_paths: "{{ (site.proxy | default([]) | selectattr('path', 'defined') | map(attribute='path') | list) + (site.proxy | default([]) | selectattr('name', 'defined') | map(attribute='name') | list) }}"
+  when: _apache_site_state == 'present' and _apache_site_selected
+
+- name: Validate explicit proxy route definitions
+  assert:
+    that:
+      - proxy is mapping
+      - proxy.path | default(proxy.name | default('/')) is match('^/[^\s"]*$')
+      - proxy.url is defined or proxy.ip is defined
+      - proxy.url is not defined or proxy.url is match('^(https?|wss?)://[^\s"]+$')
+    fail_msg: Each proxy route needs a valid path and URL or legacy IP.
+  loop: "{{ site.proxy | default([]) }}"
+  loop_control:
+    loop_var: proxy
+    label: "{{ proxy.path | default(proxy.name | default('/')) }}"
+  when: _apache_site_state == 'present' and _apache_site_selected
+
+- name: Prevent invalid or empty site passwords
+  assert:
+    that:
+      - user.login is defined
+      - user.login is match('^[^:\r\n]+$')
+      - user.password is defined or user.pass is defined
+      - user.password | default(user.pass | default('')) | string | length > 0
+    fail_msg: Each Apache authentication user must have a nonempty login and password.
+  loop: "{{ (site.access | default({'users': site.auth | default([])})).users | default([]) }}"
+  loop_control:
+    loop_var: user
+    label: "{{ user.login | default('invalid user') }}"
+  no_log: true
+  when: _apache_site_state == 'present' and _apache_site_selected
+
+- name: Validate application configuration methods before deployment
+  assert:
+    that:
+      - configuration.path is defined
+      - configuration.path is string
+      - configuration.path | length > 0
+      - "(['replace', 'lines', 'blocks', 'template', 'content', 'source'] | intersect(configuration.keys() | list) | length) == 1"
+    fail_msg: Specify path and exactly one supported application configuration method.
+  loop: "{{ site.configuration | default([]) }}"
+  loop_control:
+    loop_var: configuration
+    label: "{{ configuration.path | default('configuration') }}"
+  no_log: true
+  when: _apache_site_state == 'present' and _apache_site_selected
+
+- name: Add normalized site to plan
+  set_fact:
+    _apache_plan: "{{ _apache_plan + [entry] }}"
+  vars:
+    entry:
+      id: "{{ _apache_site_id }}"
+      state: "{{ _apache_site_state }}"
+      selected: "{{ _apache_site_selected }}"
+      enabled: "{{ _apache_site_selected and _apache_site_state == 'present' }}"
+      default_site: "{{ site.default | default(false) | bool }}"
+      primary: "{{ _apache_site_primary }}"
+      replicated: "{{ _apache_site_servers | length != 1 }}"
+      global_name: "{{ _apache_site_global }}"
+      host_name: "{{ _apache_site_host_name }}"
+      certificate: "{{ _apache_site_certificate }}"
+      certificate_domains: "{{ _apache_certificate_domains }}"
+      aliases: "{{ _apache_site_aliases }}"
+      install_dir: "{{ _apache_install_dir }}"
+      link_target: "{{ site.directory | default('') if site.type | default('external') == 'link' else '' }}"
+      document_root: "{{ site.document_root | default(_apache_install_dir ~ (('/' ~ site.subDirectory.lstrip('/')) if site.subDirectory | default('') | length > 0 else '')) }}"
+      site: "{{ site }}"
+  no_log: true

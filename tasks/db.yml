@@ -1,26 +1,30 @@
-- name: add user
-  mysql_user:
-    name: "{{ site.dbLogin }}"
-    password: "{{ site.dbPass }}"
-    priv: '{{ site.db }}.*: ALL'
-    host: "{{ site.loginHost |default('localhost')}}"
-    login_user: root
-    login_password: "{{ mysql_root_password }}"
-    state: present
-
-- name: Create a new database
+---
+- name: Create database
   mysql_db:
     name: "{{ site.db }}"
     state: present
     login_user: root
     login_password: "{{ mysql_root_password }}"
-  register: db_create
+  register: _apache_db_create
+  no_log: true
 
-- name: import sql
+- name: Configure application database user
+  mysql_user:
+    name: "{{ site.dbLogin }}"
+    password: "{{ site.dbPass }}"
+    priv: "{{ site.db }}.*:ALL"
+    host: "{{ site.loginHost | default('localhost') }}"
+    login_user: root
+    login_password: "{{ mysql_root_password }}"
+    state: present
+  no_log: true
+
+- name: Import initial SQL
   mysql_db:
     name: "{{ site.db }}"
     state: import
     login_user: root
     login_password: "{{ mysql_root_password }}"
-    target: "{{ site.directory |  default([apache_dest_dir,site.servername ] | path_join)  }}/{{ site.sql }}"
-  when: db_create.changed and site.sql is defined
+    target: "{{ site.directory | default(website.install_dir) }}/{{ site.sql }}"
+  when: _apache_db_create.changed and site.sql is defined
+  no_log: true

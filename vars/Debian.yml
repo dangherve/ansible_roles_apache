@@ -1,30 +1,9 @@
 ---
 apache_service: apache2
-#apache_daemon: apache2
-#apache_daemon_path: /usr/sbin/
-apache_server_root: /etc/apache2
-#apache_conf_path: /etc/apache2
-
-apache_document_root: /var/www/
-
 apache_packages:
-    - apache2
-    - apache2-utils
-    - mariadb-server
-    - python3-acme
-    - phpsysinfo
-    - phpmyadmin
-    - certbot
-    - python3-certbot-apache
-    - libxml2-dev
-    - python3-certbot-dns-rfc2136
-    - python3-passlib
-
-
-#apache_ports_configuration_items:
-#  - regexp: "^Listen "
-#    line: "Listen {{ apache_listen_port }}"
-
-#apache_vhosts_version: "2.4"
-#apache_default_vhost_filename: 000-default.conf
-
+  - apache2
+  - apache2-utils
+  - certbot
+  - python3-certbot-apache
+  - python3-passlib
+  - openssl

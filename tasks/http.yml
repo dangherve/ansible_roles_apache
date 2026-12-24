@@ -1,0 +1,69 @@
+---
+- name: Install global HTTP redirect
+  template:
+    src: http-redirect.conf.j2
+    dest: "{{ apache_site_available_location }}/000-http-redirect.conf"
+    mode: '0644'
+  notify: restart apache
+
+- name: Disable distribution HTTP default site
+  file:
+    path: "{{ apache_site_enabled_location }}/000-default.conf"
+    state: absent
+  notify: restart apache
+
+- name: Inspect the legacy default-site link
+  stat:
+    path: "{{ apache_site_enabled_location }}/000.conf"
+    follow: false
+  register: _apache_old_default
+
+- name: Remove legacy default link to a declared website
+  file:
+    path: "{{ apache_site_enabled_location }}/000.conf"
+    state: absent
+  when:
+    - _apache_old_default.stat.islnk | default(false)
+    - _apache_old_default.stat.lnk_source | basename in (_apache_plan | map(attribute='id') | map('regex_replace', '$', '.conf') | list)
+  notify: restart apache
+
+- name: Disable old per-site HTTP virtual hosts
+  file:
+    path: "{{ apache_site_enabled_location }}/{{ item.id }}.conf"
+    state: absent
+  loop: "{{ _apache_plan }}"
+  loop_control:
+    label: "{{ item.id }}"
+  notify: restart apache
+  no_log: true
+
+- name: Remove old per-site HTTP configuration
+  file:
+    path: "{{ apache_site_available_location }}/{{ item.id }}.conf"
+    state: absent
+  loop: "{{ _apache_plan }}"
+  loop_control:
+    label: "{{ item.id }}"
+  no_log: true
+
+- name: Enable global HTTP redirect
+  file:
+    src: "{{ apache_site_available_location }}/000-http-redirect.conf"
+    path: "{{ apache_site_enabled_location }}/000-http-redirect.conf"
+    state: link
+  notify: restart apache
+
+# ACME HTTP-01 needs a running HTTP listener before the first certificate exists.
+- name: Validate bootstrap configuration
+  command: apache2ctl configtest
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Apply HTTP bootstrap before issuance
+  meta: flush_handlers
+
+- name: Start Apache for HTTP-01 validation
+  service:
+    name: "{{ apache_service }}"
+    state: started
+  when: _apache_plan | selectattr('enabled') | list | length > 0

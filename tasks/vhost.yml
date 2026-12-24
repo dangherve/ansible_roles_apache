@@ -1,0 +1,97 @@
+---
+- name: Inspect currently enabled site links
+  stat:
+    path: "{{ apache_site_enabled_location }}/{{ item }}"
+    follow: false
+  loop:
+    - "{{ website.id }}_ssl.conf"
+    - "000-{{ website.id }}_ssl.conf"
+    - "{{ website.id }}-le-ssl.conf"
+  register: _apache_previous_links
+
+- name: Inspect previous site configuration
+  stat:
+    path: "{{ apache_site_available_location }}/{{ website.id }}_ssl.conf"
+  register: _apache_previous_vhost
+
+- name: Render HTTPS site
+  template:
+    src: vhosts_ssl.conf.j2
+    dest: "{{ apache_site_available_location }}/{{ website.id }}_ssl.conf"
+    mode: '0644'
+    backup: true
+  register: _apache_vhost_render
+  notify: restart apache
+
+- name: Enable HTTPS site and validate configuration
+  block:
+    - name: Enable site
+      file:
+        src: "{{ apache_site_available_location }}/{{ website.id }}_ssl.conf"
+        path: "{{ apache_site_enabled_location }}/{{ '000-' if website.default_site else '' }}{{ website.id }}_ssl.conf"
+        state: link
+      register: _apache_vhost_link
+      notify: restart apache
+
+    - name: Disable alternate site link
+      file:
+        path: "{{ apache_site_enabled_location }}/{{ '' if website.default_site else '000-' }}{{ website.id }}_ssl.conf"
+        state: absent
+      notify: restart apache
+
+    - name: Disable Certbot-generated site
+      file:
+        path: "{{ apache_site_enabled_location }}/{{ website.id }}-le-ssl.conf"
+        state: absent
+      notify: restart apache
+
+    - name: Validate updated Apache configuration
+      command: apache2ctl configtest
+      changed_when: false
+      when: not ansible_check_mode
+
+  rescue:
+    - name: Restore previous virtual host file
+      copy:
+        src: "{{ _apache_vhost_render.backup_file }}"
+        dest: "{{ apache_site_available_location }}/{{ website.id }}_ssl.conf"
+        remote_src: true
+        mode: '0644'
+      when: _apache_vhost_render.backup_file is defined
+
+    - name: Disable newly enabled virtual host on validation failure
+      file:
+        path: "{{ apache_site_enabled_location }}/{{ '000-' if website.default_site else '' }}{{ website.id }}_ssl.conf"
+        state: absent
+      when: _apache_vhost_link.changed | default(false)
+
+    - name: Remove invalid newly created configuration
+      file:
+        path: "{{ apache_site_available_location }}/{{ website.id }}_ssl.conf"
+        state: absent
+      when: not _apache_previous_vhost.stat.exists
+
+    - name: Restore previously enabled site links
+      file:
+        src: "{{ item.stat.lnk_source }}"
+        path: "{{ item.stat.path }}"
+        state: link
+      loop: "{{ _apache_previous_links.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.islnk | default(false)
+
+    - name: Report invalid virtual host
+      fail:
+        msg: "Apache configuration test failed for {{ website.id }}. Previous managed site files and links were restored when available; inspect the configuration before restarting."
+
+- name: Remove obsolete Certbot-generated site file
+  file:
+    path: "{{ apache_site_available_location }}/{{ website.id }}-le-ssl.conf"
+    state: absent
+
+- name: Remove temporary configuration backup after validation
+  file:
+    path: "{{ _apache_vhost_render.backup_file }}"
+    state: absent
+  when: _apache_vhost_render.backup_file is defined

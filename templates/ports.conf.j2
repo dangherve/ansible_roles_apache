@@ -1,0 +1,3 @@
+# Managed by Ansible
+Listen {% if apache_listen_ip != '*' %}{{ apache_listen_ip }}:{% endif %}{{ apache_listen_port }}
+Listen {% if apache_listen_ip != '*' %}{{ apache_listen_ip }}:{% endif %}{{ apache_listen_port_ssl }} https

@@ -1,30 +1,10 @@
-
-- name: update main site dns
-  shell: "
-    echo \"server 127.0.0.1\" > /tmp/update.txt; \
-    echo \"zone {{ site.zone }}\" >> /tmp/update.txt; \
-    echo \"update add {{ site.servername }}{{site.subZone |default('')}}.{{ site.zone }}                3600 CNAME {{ hostname }}.{{ site.zone }}\" >> /tmp/update.txt; \
-    echo \"update add {{ site.servername }}-{{ hostname }}{{site.subZone |default('')}}.{{ site.zone }} 3600 CNAME {{ hostname }}.{{ site.zone }}\" >> /tmp/update.txt; \
-    echo \"send\" >> /tmp/update.txt; \
-    nsupdate -k /etc/bind/rndc.key -v /tmp/update.txt"
-  when: site.mainWebServer is defined and hostname == site.mainWebServer and (site.noReplication is not defined or site.noReplication == false)
-
-- name: update site dns
-  shell: "
-    echo \"server 127.0.0.1\" > /tmp/update.txt; \
-    echo \"zone {{ site.zone }}\" >> /tmp/update.txt; \
-    echo \"update add {{ site.servername }}-{{ hostname }}{{site.subZone |default('')}}.{{ site.zone }} 3600 CNAME {{ hostname }}.{{ site.zone }}\" >> /tmp/update.txt; \
-    echo \"send\" >> /tmp/update.txt; \
-    nsupdate -k /etc/bind/rndc.key -v /tmp/update.txt"
-  when: site.mainWebServer is not defined  or hostname != site.mainWebServer and (site.noReplication is not defined or site.noReplication == false)
-
-
-- name: update no replication
-  shell: "
-    echo \"server 127.0.0.1\" > /tmp/update.txt; \
-    echo \"zone {{ site.zone }}\" >> /tmp/update.txt; \
-    echo \"update add {{ site.servername }}{{site.subZone |default('')}}.{{ site.zone }}                3600 CNAME {{ hostname }}.{{ site.zone }}\" >> /tmp/update.txt; \
-    echo \"send\" >> /tmp/update.txt; \
-    nsupdate -k /etc/bind/rndc.key -v /tmp/update.txt"
-  when: site.noReplication is defined and hostname == site.mainWebServer and site.noReplication == true
-
+---
+# Query the delegated authoritative server, then update only if needed.
+- name: Reconcile DNS record
+  include_tasks: dns-record.yml
+  loop: "{{ dns_names }}"
+  loop_control:
+    loop_var: dns_name
+  vars:
+    dns_fqdn: "{{ dns_name | regex_replace('\\.$', '') }}."
+    dns_target_fqdn: "{{ dns_target | regex_replace('\\.$', '') }}."

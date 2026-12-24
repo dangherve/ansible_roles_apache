@@ -1,0 +1,52 @@
+---
+- name: Create Certbot renewal hook directory
+  file:
+    path: /etc/letsencrypt/renewal-hooks/deploy
+    state: directory
+    mode: '0755'
+
+- name: Reload Apache after successful certificate renewal
+  copy:
+    dest: /etc/letsencrypt/renewal-hooks/deploy/apache-reload
+    content: |
+      #!/bin/sh
+      set -eu
+      apache2ctl configtest
+      if systemctl is-active --quiet {{ apache_service }}; then
+          systemctl reload {{ apache_service }}
+      fi
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Create Certbot timer override directory
+  file:
+    path: /etc/systemd/system/certbot.timer.d
+    state: directory
+    mode: '0755'
+  when: apache_certbot_renewal_schedule | length > 0
+
+- name: Configure custom Certbot renewal schedule
+  copy:
+    dest: /etc/systemd/system/certbot.timer.d/ansible-schedule.conf
+    content: |
+      [Timer]
+      OnCalendar=
+      OnCalendar={{ apache_certbot_renewal_schedule }}
+    mode: '0644'
+  when: apache_certbot_renewal_schedule | length > 0
+  register: _apache_timer_override
+
+- name: Restore packaged Certbot renewal schedule
+  file:
+    path: /etc/systemd/system/certbot.timer.d/ansible-schedule.conf
+    state: absent
+  when: apache_certbot_renewal_schedule | length == 0
+  register: _apache_timer_default
+
+- name: Manage Certbot renewal timer
+  systemd:
+    name: certbot.timer
+    daemon_reload: "{{ _apache_timer_override.changed | default(false) or _apache_timer_default.changed | default(false) }}"
+    enabled: "{{ apache_certbot_renewal | bool }}"
+    state: "{{ ('restarted' if (_apache_timer_override.changed | default(false) or _apache_timer_default.changed | default(false)) else 'started') if apache_certbot_renewal | bool else 'stopped' }}"

@@ -1,0 +1,38 @@
+---
+# Only claim ownership of directories newly created by this role or
+# explicitly adopted by the administrator. Never claim linked targets.
+- name: Determine whether installation is owned
+  set_fact:
+    _apache_owned_install: "{{ site.type | default('external') in ['git', 'dockerGit', 'directory', 'link'] and ((_apache_previous.install_dir | default('') == website.install_dir and _apache_previous.owned_install | default(false)) or not _apache_install_before.stat.exists or (site.cleanup_data | default(false) | bool and site.type | default('external') != 'link')) }}"
+    _apache_owned_database: "{{ site.db is defined and (website.primary == '' or website.primary == _apache_host) and ((_apache_previous.database | default('') == site.db | default('') and _apache_previous.owned_database | default(false)) or _apache_db_create.changed | default(false) or site.cleanup_database | default(false) | bool) }}"
+  no_log: true
+
+- name: Write managed site registry entry without secrets
+  copy:
+    dest: "{{ apache_registry_directory }}/{{ website.id }}.json"
+    owner: root
+    group: root
+    mode: '0600'
+    content: "{{ record | to_nice_json }}\n"
+  vars:
+    record:
+      version: 1
+      id: "{{ website.id }}"
+      host: "{{ _apache_host }}"
+      enabled: true
+      install_dir: "{{ website.install_dir }}"
+      document_root: "{{ website.document_root }}"
+      link_target: "{{ site.directory | default('') if site.type | default('external') == 'link' else '' }}"
+      type: "{{ site.type | default('external') }}"
+      owned_install: "{{ _apache_owned_install }}"
+      database: "{{ site.db | default('') }}"
+      owned_database: "{{ _apache_owned_database }}"
+      aliases: "{{ website.aliases }}"
+      dns_names: "{{ _apache_records }}"
+      dns_zone: "{{ site.zone | default(site.domain | default(domain | default(''))) }}"
+      dns_target: "{{ _apache_host }}.{{ site.zone | default(site.domain | default(domain | default(''))) }}"
+      dns_hosts: "{{ DnsHost | default([]) }}"
+      log_prefixes:
+        - "access_ssl_{{ website.id }}.log"
+        - "error_ssl_{{ website.id }}.log"
+  when: not ansible_check_mode

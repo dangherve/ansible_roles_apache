@@ -1,0 +1,61 @@
+---
+- name: Find managed resource records
+  find:
+    paths: "{{ apache_registry_directory }}"
+    patterns: '*.json'
+    file_type: file
+  register: _apache_registry_files
+
+- name: Read managed resource records
+  slurp:
+    src: "{{ item.path }}"
+  loop: "{{ _apache_registry_files.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: _apache_registry_contents
+
+- name: Initialize registry and removals
+  set_fact:
+    _apache_registry: "{{ _apache_registry_contents.results | default([]) | selectattr('content', 'defined') | map(attribute='content') | map('b64decode') | map('from_json') | list }}"
+    _apache_removals: []
+
+- name: Validate registry records before allowing cleanup
+  assert:
+    that:
+      - item.id is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
+      - item.install_dir is match('^/[^\r\n"]+$')
+      - item.host == _apache_host
+      - item.version == 1
+    fail_msg: Invalid or foreign managed-site record. Inspect the registry before proceeding.
+  loop: "{{ _apache_registry }}"
+  loop_control:
+    label: "{{ item.id | default('invalid record') }}"
+
+- name: Queue explicitly absent, disabled or unselected sites
+  set_fact:
+    _apache_removals: "{{ _apache_removals + [{'id': item.id, 'state': 'absent' if item.state == 'absent' else 'disabled', 'record': (_apache_registry | selectattr('id', 'equalto', item.id) | first | default({}))}] }}"
+  loop: "{{ _apache_plan | rejectattr('enabled') | list }}"
+  loop_control:
+    label: "{{ item.id }}"
+  no_log: true
+
+- name: Queue undeclared previously managed sites only when purge is enabled
+  set_fact:
+    _apache_removals: "{{ _apache_removals + [{'id': item.id, 'state': 'absent', 'record': item}] }}"
+  loop: "{{ _apache_registry }}"
+  loop_control:
+    label: "{{ item.id }}"
+  when:
+    - apache_purge_unmanaged_sites | bool
+    - item.id not in (_apache_plan | map(attribute='id') | list)
+
+- name: Preserve HTTP redirects for unmanaged previously declared active sites
+  set_fact:
+    _apache_http_names: "{{ (_apache_http_names + item.aliases) | unique | list }}"
+  loop: "{{ _apache_registry }}"
+  loop_control:
+    label: "{{ item.id }}"
+  when:
+    - not (apache_purge_unmanaged_sites | bool)
+    - item.enabled | default(false)
+    - item.id not in (_apache_plan | map(attribute='id') | list)

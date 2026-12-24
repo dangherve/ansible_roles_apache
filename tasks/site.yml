@@ -1,62 +1,114 @@
-- debug:
-    msg: "******************** {{ site.servername }} {{site.subZone |default('')}} ********************"
+---
+- name: Initialize site runtime data
+  set_fact:
+    _apache_previous: "{{ _apache_registry | selectattr('id', 'equalto', website.id) | first | default({}) }}"
+    _apache_records: []
+    _apache_proxies: []
+    _apache_access: "{{ site.access | default({'users': site.auth | default([])}) }}"
+  no_log: true
 
-#no need to call for main dns
-- name: update dns tasks
+- name: Calculate DNS records for this host
+  set_fact:
+    _apache_records: "{{ (_apache_records + ([website.host_name] if website.replicated else []) + ([website.global_name] if _apache_host == website.primary else [])) | unique | list }}"
+  when:
+    - not (site.main | default(false) | bool)
+    - site.dns_manage | default(site.webroot is not defined) | bool
+    - DnsHost | default([]) | length > 0
+
+- name: Reconcile site's DNS records
   include_tasks: dns.yml
-  args:
-      apply:
-          delegate_to: "{{ host }}"
-  with_items: "{{ DnsHost }}"
-  when: site.webroot is not defined
+  loop: "{{ DnsHost | default([]) }}"
   loop_control:
-    loop_var: host
+    loop_var: dns_host
+  when: _apache_records | length > 0
+  vars:
+    dns_names: "{{ _apache_records }}"
+    dns_zone: "{{ site.zone | default(site.domain | default(domain)) }}"
+    dns_target: "{{ _apache_host }}.{{ dns_zone }}"
+    dns_state: present
 
-- name: install site from git
+- name: Inspect installation directory before deployment
+  stat:
+    path: "{{ website.install_dir }}"
+    follow: false
+  register: _apache_install_before
+
+- name: Deploy Git repository
   include_tasks: install.yml
-  when: site.type == "git" or site.type == "dockerGit"
+  when: site.type | default('external') in ['git', 'dockerGit']
 
-- name: install site from link
+- name: Deploy symbolic link
   include_tasks: link.yml
-  when: site.type == "link"
+  when: site.type | default('external') == 'link'
 
-- name: install directory
+- name: Create site directory
   include_tasks: directory.yml
-  when: site.type == "directory"
+  when: site.type | default('external') == 'directory'
 
-- name: docker setup
-  include_tasks: docker.yml
-  when: site.type == "dockerGit"
-
-- name: install db
+- name: Provision site database on its primary server
   include_tasks: db.yml
-  when: site.db is defined and ( site.mainWebServer is not defined or  hostname == site.mainWebServer )
+  when:
+    - site.db is defined
+    - website.primary == '' or website.primary == _apache_host
 
-#copy conf to site
-- name: Copy site from template
-  template:
-    src: vhosts.conf.j2
-    dest: "{{ apache_site_available_location }}/{{ site.servername }}{{site.subZone |default('')}}.conf"
-    backup: no
-    mode: 0644
-  notify:
-    - restart apache
+- name: Apply generic application configuration
+  include_tasks: configuration.yml
+  loop: "{{ site.configuration | default([]) }}"
+  loop_control:
+    loop_var: configuration
+    label: "{{ configuration.path | default('configuration') }}"
+  no_log: true
 
-- name: Enable Apache site
-  file:
-    src: "{{ apache_server_root }}/sites-available/{{ site.servername }}{{site.subZone |default('')}}.conf"
-    dest: "{{ apache_server_root }}/sites-enabled/{{ site.servername }}{{site.subZone |default('')}}.conf"
-    state: link
-  notify: restart apache
+- name: Start Docker application after its configuration is applied
+  include_tasks: docker.yml
+  when: site.type | default('external') == 'dockerGit'
 
-- name: Enable Apache site default
-  file:
-    src: "{{ apache_server_root }}/sites-available/{{ site.servername }}{{site.subZone |default('')}}.conf"
-    dest: "{{ apache_server_root }}/sites-enabled/000.conf"
-    state: link
-  when: site.default is defined
-  notify: restart apache
+- name: Normalize explicit proxy routes
+  set_fact:
+    _apache_proxies: "{{ _apache_proxies + [route] }}"
+  vars:
+    route:
+      path: "{{ proxy.path | default(proxy.name | default('/')) }}"
+      url: "{{ proxy.url | default((proxy.protocol | default('http')) ~ '://' ~ (proxy.ip | default('')) ~ ':' ~ (proxy.port | default(80)) ~ '/') }}"
+      websocket: "{{ proxy.websocket | default(false) | bool }}"
+  loop: "{{ site.proxy | default([]) }}"
+  loop_control:
+    loop_var: proxy
+  no_log: true
 
-- name: https tasks
-  include_tasks: https.yml
+- name: Add legacy root proxy if no explicit root route exists
+  set_fact:
+    _apache_proxies: "{{ _apache_proxies + [{'path': '/', 'url': ('http' if site.httpsNotSupported | default(false) | bool else 'https') ~ '://' ~ site.ip ~ ':' ~ (site.port | string) ~ '/', 'websocket': site.websocket | default(true) | bool}] }}"
+  when:
+    - site.type | default('external') in ['proxy', 'dockerGit']
+    - "'/' not in (_apache_proxies | map(attribute='path') | list)"
 
+- name: Validate proxy paths and destinations
+  assert:
+    that:
+      - proxy.path is match('^/[^\s"]*$')
+      - proxy.url is match('^(https?|wss?)://[^\s"]+$')
+      - proxy.path == '/' or (proxy.path.endswith('/') == proxy.url.endswith('/'))
+    fail_msg: Invalid proxy URI or inconsistent trailing slashes.
+  loop: "{{ _apache_proxies }}"
+  loop_control:
+    loop_var: proxy
+
+- name: Validate site routing and access configuration
+  assert:
+    that:
+      - _apache_proxies | map(attribute='path') | unique | length == _apache_proxies | length
+      - _apache_access.mode | default('any') in ['any', 'all']
+      - not (_apache_access.public_files | default(false) | bool) or (_apache_proxies | length == 0 and (_apache_access.users | default([]) | length > 0 or _apache_access.allowed_ips | default([]) | length > 0))
+      - _apache_access.browse_path is not defined or (_apache_access.public_files | default(false) | bool and _apache_access.browse_path is match('^/[A-Za-z0-9_-]+/$'))
+      - website.document_root is match('^/[^\r\n"]+$')
+    fail_msg: Invalid proxy or access configuration; public_files requires a static file site and at least one authentication method.
+
+- name: Manage site authentication
+  import_tasks: authentication.yml
+
+- name: Ensure TLS certificate and render HTTPS virtual host
+  import_tasks: https.yml
+
+- name: Record managed resources
+  import_tasks: record.yml

@@ -1,0 +1,104 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    _apache_host: ca
+    _apache_plan: []
+    _apache_http_names: []
+    apache_purge_unmanaged_sites: false
+  tasks:
+    - name: Create isolated fixture directory
+      tempfile:
+        state: directory
+        prefix: apache-registry-test-
+      register: fixture
+    - name: Test ownership registry
+      block:
+        - name: Create role-owned directory and external symlink target
+          file:
+            path: "{{ fixture.path }}/{{ item }}"
+            state: directory
+          loop: [registry, owned, target]
+        - name: Link to external data
+          file:
+            src: "{{ fixture.path }}/target"
+            dest: "{{ fixture.path }}/link"
+            state: link
+        - name: Create managed resource records
+          copy:
+            dest: "{{ fixture.path }}/registry/{{ item.id }}.json"
+            content: "{{ record | combine(item) | to_json }}"
+            mode: '0600'
+          vars:
+            record:
+              version: 1
+              host: ca
+              enabled: true
+              aliases: ['old.example.com']
+              document_root: "{{ fixture.path }}/owned"
+              link_target: ''
+              type: directory
+              owned_install: true
+              database: ''
+              owned_database: false
+              dns_names: []
+              dns_zone: example.com
+              dns_target: ca.example.com
+              dns_hosts: []
+              log_prefixes: []
+          loop:
+            - {id: old, install_dir: "{{ fixture.path }}/owned"}
+            - {id: link, install_dir: "{{ fixture.path }}/link", document_root: "{{ fixture.path }}/link", link_target: "{{ fixture.path }}/target", type: link}
+        - name: Load registry with purge disabled
+          include_role:
+            name: apache
+            tasks_from: registry.yml
+          vars:
+            apache_registry_directory: "{{ fixture.path }}/registry"
+        - name: Verify implicit purge is disabled
+          assert:
+            that:
+              - _apache_registry | length == 2
+              - _apache_removals | length == 0
+        - name: Load registry with purge enabled
+          include_role:
+            name: apache
+            tasks_from: registry.yml
+          vars:
+            apache_registry_directory: "{{ fixture.path }}/registry"
+            apache_purge_unmanaged_sites: true
+        - name: Verify both orphaned sites queued for deletion
+          assert:
+            that:
+              - _apache_removals | length == 2
+              - _apache_removals | map(attribute='state') | unique | list == ['absent']
+        - name: Remove only registered resources
+          include_role:
+            name: apache
+            tasks_from: purge-record.yml
+          vars:
+            apache_registry_directory: "{{ fixture.path }}/registry"
+            apache_cleanup_roots: ["{{ fixture.path }}"]
+            removal: "{{ record_to_remove }}"
+          loop: "{{ _apache_removals }}"
+          loop_control:
+            loop_var: record_to_remove
+        - name: Inspect deleted owned directory, link and retained link target
+          stat:
+            path: "{{ fixture.path }}/{{ item }}"
+            follow: false
+          loop: [owned, link, target]
+          register: after
+        - name: Verify actual cleanup did not traverse symbolic link
+          assert:
+            that:
+              - not after.results[0].stat.exists
+              - not after.results[1].stat.exists
+              - after.results[2].stat.isdir
+              - _apache_registry | length == 0
+      always:
+        - name: Remove temporary test fixture
+          file:
+            path: "{{ fixture.path }}"
+            state: absent

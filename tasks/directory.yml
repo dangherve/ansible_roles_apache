@@ -1,7 +1,6 @@
-#5
-- name: Create directory
+---
+- name: Create website directory
   file:
-    path: "{{ site.directory }}"
+    path: "{{ website.install_dir }}"
     state: directory
     mode: '0755'
-

@@ -1,31 +1,54 @@
 ---
-# 1
+- name: Validate operating system
+  assert:
+    that: ansible_os_family == 'Debian'
+    fail_msg: This role currently supports Debian-family distributions only.
 
-# Include variables and define needed variables.
-- name: Include OS-specific variables.
+- name: Load distribution variables
   include_vars: "{{ ansible_os_family }}.yml"
 
-# Setup/install tasks.
-- include_tasks: "setup-{{ ansible_os_family }}.yml"
+- name: Validate inventory and build site plan
+  import_tasks: prepare.yml
 
-# Configure Apache.
-- name: Configure Apache.
+- name: Install Apache and requested packages
+  include_tasks: "setup-{{ ansible_os_family }}.yml"
+
+- name: Configure Apache
   include_tasks: "configure-{{ ansible_os_family }}.yml"
 
-- include_tasks: site.yml
-  when: site.noReplication is not defined or hostname == site.mainWebServer
-  with_items: "{{ apache_vhosts }}"
+- name: Load managed site records
+  import_tasks: registry.yml
+
+- name: Disable or remove obsolete sites
+  include_tasks: remove.yml
+  loop: "{{ _apache_removals }}"
   loop_control:
-    loop_var: site
+    loop_var: removal
+    label: "{{ removal.id }} ({{ removal.state }})"
 
-- name: renew certicat
-  shell: "certbot renew --apache"
-  ignore_errors: yes
-  notify:
-    - restart apache
+- name: Prepare HTTP redirect and ACME challenge handling
+  import_tasks: http.yml
 
+- name: Configure enabled websites
+  include_tasks: site.yml
+  loop: "{{ _apache_plan | selectattr('enabled') | list }}"
+  loop_control:
+    loop_var: website
+    label: "{{ website.id }}"
+  vars:
+    site: "{{ website.site }}"
 
-- name: Ensure Apache has selected state and enabled on boot.
+- name: Report frequently used extra directives
+  include_tasks: analyze.yml
+  when: apache_analyze_extra_parameters | bool
+
+- name: Configure certificate renewal
+  import_tasks: renewal.yml
+
+- name: Apply Apache configuration
+  meta: flush_handlers
+
+- name: Ensure Apache has selected state and is enabled on boot
   service:
     name: "{{ apache_service }}"
     state: "{{ apache_state }}"

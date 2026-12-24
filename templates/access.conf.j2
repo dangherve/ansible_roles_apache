@@ -1,0 +1,33 @@
+{% macro authorized(access, public_files=false) %}
+{% set users = access.users | default([]) %}
+{% set ips = access.allowed_ips | default([]) %}
+{% if users %}
+        AuthType Basic
+        AuthName "{{ access.name | default('Restricted website') }}"
+        AuthBasicProvider file
+        AuthUserFile "{{ apache_config_dir }}/htpasswd/{{ website.id }}"
+{% endif %}
+{% if users or ips %}
+{% if public_files %}
+        <RequireAny>
+            Require expr "-f %{REQUEST_FILENAME}"
+{% endif %}
+{% if users and ips %}
+        <Require{{ 'All' if access.mode | default('any') == 'all' else 'Any' }}>
+{% endif %}
+{% if ips %}
+            Require ip {{ ips | join(' ') }}
+{% endif %}
+{% if users %}
+            Require valid-user
+{% endif %}
+{% if users and ips %}
+        </Require{{ 'All' if access.mode | default('any') == 'all' else 'Any' }}>
+{% endif %}
+{% if public_files %}
+        </RequireAny>
+{% endif %}
+{% else %}
+        Require all granted
+{% endif %}
+{% endmacro %}

@@ -1,0 +1,26 @@
+---
+- name: Remove website configuration
+  file:
+    path: "{{ apache_site_available_location }}/{{ removal.id }}{{ item }}"
+    state: absent
+  loop:
+    - .conf
+    - _ssl.conf
+    - -le-ssl.conf
+
+- name: Remove website password file
+  file:
+    path: "{{ apache_config_dir }}/htpasswd/{{ removal.id }}"
+    state: absent
+
+- name: Apply site removal before deleting resources
+  meta: flush_handlers
+
+- name: Report resources that cannot be identified
+  debug:
+    msg: "No managed-resource record for {{ removal.id }}. Only Apache configuration was removed; existing application data and databases were not touched."
+  when: removal.record | length == 0
+
+- name: Remove recorded resources
+  include_tasks: purge-record.yml
+  when: removal.record | length > 0

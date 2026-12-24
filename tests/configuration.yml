@@ -1,0 +1,114 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create isolated temporary directory
+      tempfile:
+        state: directory
+        prefix: apache-role-test-
+      register: fixture
+    - name: Run all supported configuration methods
+      block:
+        - name: Create original file
+          copy:
+            dest: "{{ fixture.path }}/original"
+            content: |
+              login=%%LOGIN%%
+              password=%%PASS%%
+              timezone=UTC
+              end
+            mode: '0600'
+        - name: Copy original file remotely
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: generated
+              source: original
+              remote_src: true
+              mode: '0600'
+        - name: Replace placeholders (including literal backslashes)
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: generated
+              replace:
+                - {regexp: '%%LOGIN%%', value: 'monitor'}
+                - {regexp: '%%PASS%%', value: 'a\b&/c'}
+        - name: Change a single line
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: generated
+              lines:
+                - {regexp: '^timezone=', value: 'timezone=America/Toronto'}
+        - name: Insert configuration block
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: generated
+              blocks:
+                - marker: '# {mark} MANAGED'
+                  value: 'enabled=true'
+        - name: Generate complete file
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: generated.json
+              content: '{{ {"enabled": true} | to_json }}'
+        - name: Create template on local controller
+          copy:
+            dest: "{{ fixture.path }}/test.j2"
+            content: !unsafe 'name={{ config.name }}'
+        - name: Render complete configuration template
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: templated
+              template: "{{ fixture.path }}/test.j2"
+              variables:
+                name: monitor
+        - name: Read generated file
+          slurp:
+            src: "{{ fixture.path }}/generated"
+          register: generated
+        - name: Read original file
+          slurp:
+            src: "{{ fixture.path }}/original"
+          register: original
+        - name: Read templated file
+          slurp:
+            src: "{{ fixture.path }}/templated"
+          register: templated
+        - name: Validate output and unchanged upstream file
+          assert:
+            that:
+              - "'login=monitor' in generated.content | b64decode"
+              - "'password=a\\b&/c' in generated.content | b64decode"
+              - "'timezone=America/Toronto' in generated.content | b64decode"
+              - "'enabled=true' in generated.content | b64decode"
+              - "'%%LOGIN%%' in original.content | b64decode"
+              - templated.content | b64decode == 'name=monitor'
+      always:
+        - name: Delete test fixture
+          file:
+            path: "{{ fixture.path }}"
+            state: absent

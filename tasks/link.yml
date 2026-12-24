@@ -1,21 +1,12 @@
-- stat:
-    path: "{{ site.directory }}"
-  register: sym
-
-- name: directory is created
+---
+- name: Ensure symbolic-link target exists
   file:
     path: "{{ site.directory }}"
     state: directory
+    mode: '0775'
 
-- name: Create a symbolic link
+- name: Create website symbolic link
   file:
     src: "{{ site.directory }}"
-    dest: "{{ apache_dest_dir }}/{{ site.servername }}"
+    dest: "{{ website.install_dir }}"
     state: link
-#  ignore_errors: yes
-  when: sym.stat.islnk is defined and sym.stat.islnk == False
-
-- name: check permissions
-  file:
-    path: "{{ site.directory }}"
-    mode: 0775
