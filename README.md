@@ -69,7 +69,7 @@ apache_vhosts:
 
 ## Site placement and names
 
-Without `servers`, all hosts executing the role receive the site. The values in `servers` and `mainWebServer` refer to `hostname` (or `inventory_hostname` if no hostname variable is defined). A single server implicitly becomes the primary, and the site uses only its global hostname. Multiple servers use both the global alias and per-host names, with the global CNAME pointing at the primary. If no primary is declared for a replicated site, only per-host CNAMEs and certificates are managed. A host excluded by the explicit list has its website disabled, not automatically destroyed. `noReplication: true` remains temporarily accepted with `mainWebServer` for migration; do not combine it with `servers`.
+Without `servers`, all hosts executing the role receive the site. The values in `servers` and `mainWebServer` refer to `hostname` (or `inventory_hostname` if no hostname variable is defined). A single server implicitly becomes the primary, and the site uses only its global hostname. Multiple servers use both the global alias and per-host names, with the global CNAME pointing at the primary. If no primary is declared for a replicated site, only per-host CNAMEs and certificates are managed. A host excluded by the explicit list has its website disabled, not automatically destroyed. The old `noReplication` option is no longer accepted; explicitly use `servers: [primary]` for a single-host site.
 
 | Configuration | Names |
 |---|---|
@@ -150,6 +150,114 @@ Templates are resolved relative to the playbook's `templates/` directory and rec
 
 Database creation with the existing `db`, `dbLogin`, `dbPass`, `loginHost`, `sql`, and `mysql_root_password` values remains supported; `mysql_root_password` must be secret. It runs on the primary (or each selected host when no primary is defined). For external MariaDB provisioning omit `db` and configure the application separately. Additional server and site packages are explicit.
 
+## Deploy prebuilt applications
+
+Artifact production and hosting are external to this role. For example, Woodpecker CI can build a Go or C binary and publish it to an existing HTTPS endpoint. The Apache role downloads it directly on every selected server. There is no build tool installation, artifact server, publication task or separate artifact deployment type.
+
+Extend the existing ordered `configuration` list:
+
+```yaml
+configuration:
+  - path: bin/collector
+    url: https://artifacts.example.com/openvpn-monitor/linux-amd64/collector
+    checksum: sha256:https://artifacts.example.com/openvpn-monitor/linux-amd64/collector.sha256
+    mode: '0755'
+  - path: static
+    archive:
+      url: https://artifacts.example.com/openvpn-monitor/assets.tar.gz
+      checksum: "sha256:{{ monitor_assets_sha256 }}"
+  - path: tools
+    archive:
+      source: tools.tar.gz
+      remote_src: true
+```
+
+The URL fields require a SHA-256 digest or an HTTP(S) URL serving a checksum file understood by Ansible `get_url`. Prefer HTTPS, immutable versioned URLs and independently supplied digests for stronger integrity. A mutable URL with a mutable checksum URL follows the latest published version when the role runs, without recompiling. The target host needs network access. Parent directories for single-file downloads must already exist. Archives from the controller use `archive.source` (relative to the playbook's `files/`), or `archive.remote_src: true` (relative to the site's installation directory). URL archives are privately cached beneath the registry and the cache is removed on site deletion. Use only trusted archives: their contents, paths, permissions and executable files are controlled by the publisher. Extraction uses Ansible unarchive, merges into the destination without deleting stale files, and creates the destination directory if needed. Use a dedicated directory for archives, rather than mixing them with application data. Archive `mode` sets the destination directory mode; owner/group also apply to extracted content. tar or unzip must be available as appropriate. No language-specific tooling is installed.
+
+## Generic application commands
+
+Commands run in inventory order within their specified stage. They use an explicit argument list (not a shell), and are independent of application language.
+
+```yaml
+commands:
+  - name: Prepare runtime directory
+    stage: after_deploy
+    argv: [mkdir, -p, bin]
+    creates: bin
+  - name: Initialize collector database
+    stage: after_configuration
+    argv: [./bin/collector, --setup]
+    creates: /var/lib/openvpn-monitor/setup-complete
+  - name: Optional containerized command
+    stage: after_configuration
+    run: on_deploy
+    docker:
+      image: gcc:14
+      user: '1000:1000'
+    argv: [make]
+    environment:
+      BUILD_MODE: release
+```
+
+Use only the arguments supported by the application; the setup example assumes the command creates its completion marker. No command is run unless explicitly declared. Stages are:
+
+| Stage | Timing |
+| --- | --- |
+| `before_deploy` | Before Git/link/directory deployment; default working directory is the installation directory's parent. |
+| `after_deploy` | After Git/link/directory deployment, before database and configuration. |
+| `after_configuration` (default) | After database and all configuration entries, including downloads and archives. |
+| `after_services` | After Docker Compose and managed systemd units. |
+| `after_apache` | After this site's HTTPS configuration and pending Apache handlers are applied. |
+
+`run: always` is the default. `on_deploy` runs only if Git/link/directory changed in this execution; `on_configuration` runs if a configuration operation changed; `on_change` combines those two. Before deployment only `always` is valid; after deployment but before configuration, `on_configuration` is not valid. These flags refer to the current run, not a persistent build fingerprint, so a failed conditional command may require an explicit retry using `always`. For setup commands prefer an idempotent command or a real `creates`/`removes` guard (host paths, relative to installation directory if not absolute). Native commands support `chdir` (relative or absolute), `user` (Ansible become), and `environment`. Commands default to `sensitive: true`; avoid embedding credentials in process arguments, and keep secret config files outside the document root.
+
+Docker is optional and must already be installed and usable on the remote host. The role invokes `docker run --rm` with the site directory mounted read-write at `/workspace`, using that directory as the working directory. Set `docker.image` and optionally `docker.user` (container UID/GID); the image's normal entrypoint applies. Environment is passed by variable name. Docker commands cannot run before deployment or specify native `user`/`chdir`. Images are not implicitly refreshed; use immutable tags/digests, or manage pulling separately. The role does not mount the Docker socket or grant privileged mode. Docker images and command declarations are trusted administrator inputs.
+
+## Application systemd services and timers
+
+The following example pairs Git-managed PHP with a CI-built collector. A unit source is a file already on the managed host, relative to the site installation directory or absolute. Alternatively use inline `content`. Units are installed under `/etc/systemd/system` with root ownership and mode 0644; put credentials in a separate protected file, not in units.
+
+```yaml
+apache_vhosts:
+  - servername: vpn-monitor
+    servers: [ca]
+    type: git
+    project_repository: https://github.com/dangherve/openvpnMonitor.git
+    repository_version: master
+    subDirectory: /public
+    commands:
+      - stage: after_deploy
+        argv: [mkdir, -p, bin]
+        creates: bin
+    configuration:
+      - path: bin/collector
+        url: "https://artifacts.example.com/openvpn-monitor/{{ ansible_architecture }}/collector"
+        checksum: "sha256:{{ monitor_collector_sha256 }}"
+        mode: '0755'
+      - path: collector.yml
+        content: "{{ collector_settings | to_nice_yaml }}"
+        mode: '0600'
+    services:
+      - name: openvpn-monitor-collector.service
+        content: |
+          [Unit]
+          Description=OpenVPN monitor collector
+          After=network-online.target
+          [Service]
+          ExecStart=/var/www/vpn-monitor/bin/collector --config /var/www/vpn-monitor/collector.yml
+          Restart=on-failure
+          [Install]
+          WantedBy=multi-user.target
+        watch: [bin/collector, collector.yml]
+        stop_on_disable: true
+```
+
+This is an illustrative inventory: adjust paths, private configuration placement and executable arguments to the actual application and do not expose the Git checkout or secrets through Apache. The same `services` list accepts `.timer` units. Set `enabled: false` for a unit that should not start at boot; `state: stopped` explicitly stops it, while `state: unmanaged` installs a definition without starting/stopping it (useful for a timer-triggered oneshot service, with `enabled: false`). Defaults are `enabled: true`, `state: started`, `restart_on_change: true`, `stop_on_disable: false` and an empty `watch` list.
+
+Each service's fingerprint includes its unit and the content checksums of explicitly watched regular files, not the whole Git repository. A PHP-only change will not restart a Go collector unless a watched file changes. Missing files are detected when they appear or disappear; directories are not supported. The last successfully applied fingerprint is stored in a private unit ownership record, so a later run can identify a previously unapplied update. A changed unit triggers daemon reload; only started units with a relevant changed fingerprint are restarted. Unit names must be unique per host, and pre-existing unmanaged units are never adopted automatically. Use an application-specific service name. Check mode skips systemd lifecycle changes.
+
+Removing a unit from an active site's service list stops/disables and deletes the role-owned unit. Disabled sites (including servers no longer selected) retain definitions; only units with `stop_on_disable: true` stop and disable. An absent site, or a removed site with purge enabled, also stops/disables and deletes its owned unit files and ownership records. The role does not remove external services, external config, or arbitrary files declared in commands. Install units before their corresponding timers in the inventory.
+
 ## Access and indexes
 
 Default directory options retain the previous HTTPS behavior: `Indexes FollowSymLinks MultiViews` and no overrides. Set global `apache_options` and `apache_allow_override`, or per-site `options`, `indexes`, and `allow_override`. Disabling Indexes alone does not make files private.
@@ -169,7 +277,7 @@ Default `state: present` deploys and enables the site. `state: disabled` removes
 ## Migration from the older role
 
 1. Run initially with `apache_purge_unmanaged_sites: false`, and retain a copy of your existing site inventory.
-2. Remove `secure_only`: HTTPS is mandatory. Replace `noReplication` with `servers: [primary]` where possible.
+2. Remove `secure_only`: HTTPS is mandatory. Replace `noReplication` with `servers: [primary]`; the old key now fails preflight rather than silently deploying on every host.
 3. Replace application-specific `specific: vnstat` and database `files` placeholder lists with `configuration`. The role deliberately fails before deploying if these two obsolete keys remain. Define `interface_list` and `timezone` in application inventory if needed.
 4. If a proxy previously used implicit self-signed HTTPS, either configure a CA or explicitly set `proxy_verify_tls: false`. Migrate the PhotoPrism-specific WebSocket mapping to an explicit route if the generic upgrade is insufficient.
 5. Move formerly implicit PHP utilities and optional packages into `apache_extra_packages` or per-site `packages`. MariaDB and PyMySQL are installed for locally provisioned databases only.
@@ -183,9 +291,9 @@ The playbooks in `tests/` use localhost and isolated temporary fixtures, not liv
 
 ```bash
 export ANSIBLE_ROLES_PATH="$(dirname "$PWD")"
-for test in render configuration registry dns; do
+for test in render configuration registry dns application; do
     ansible-playbook -i localhost, -c local "tests/$test.yml" || exit 1
 done
 ```
 
-These cover placement, virtual host rendering, local application configuration, registry deletion safeguards and DNS transaction generation. A deployment on a test Apache/BIND host is still required for end-to-end TLS, access control, site lifecycle, Certbot, Docker and database validation.
+These cover placement, virtual host rendering, local application configuration, registry deletion safeguards, DNS transaction generation, archive extraction/idempotence, command conditions, mocked Docker argv, verified HTTP downloads, systemd restart decisions, and unit ownership cleanup planning. A deployment on a test Apache/BIND host is still required for end-to-end TLS, access control, site lifecycle, Certbot, Docker, systemd and database validation.

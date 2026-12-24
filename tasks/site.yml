@@ -3,6 +3,8 @@
   set_fact:
     _apache_previous: "{{ _apache_registry | selectattr('id', 'equalto', website.id) | first | default({}) }}"
     _apache_records: []
+    _apache_deployment_changed: false
+    _apache_configuration_changed: false
     _apache_proxies: []
     _apache_access: "{{ site.access | default({'users': site.auth | default([])}) }}"
   no_log: true
@@ -33,6 +35,12 @@
     follow: false
   register: _apache_install_before
 
+- name: Run commands before deployment
+  include_tasks: commands.yml
+  when: site.commands | default([]) | length > 0
+  vars:
+    command_stage: before_deploy
+
 - name: Deploy Git repository
   include_tasks: install.yml
   when: site.type | default('external') in ['git', 'dockerGit']
@@ -44,6 +52,16 @@
 - name: Create site directory
   include_tasks: directory.yml
   when: site.type | default('external') == 'directory'
+
+- name: Determine whether site deployment changed
+  set_fact:
+    _apache_deployment_changed: "{{ (site.type | default('external') in ['git', 'dockerGit'] and _apache_deploy_install.changed | default(false)) or (site.type | default('external') == 'directory' and _apache_deploy_directory.changed | default(false)) or (site.type | default('external') == 'link' and (_apache_deploy_link.changed | default(false) or _apache_deploy_link_target.changed | default(false))) }}"
+
+- name: Run commands after deployment
+  include_tasks: commands.yml
+  when: site.commands | default([]) | length > 0
+  vars:
+    command_stage: after_deploy
 
 - name: Provision site database on its primary server
   include_tasks: db.yml
@@ -59,9 +77,25 @@
     label: "{{ configuration.path | default('configuration') }}"
   no_log: true
 
+- name: Run commands after configuration
+  include_tasks: commands.yml
+  when: site.commands | default([]) | length > 0
+  vars:
+    command_stage: after_configuration
+
 - name: Start Docker application after its configuration is applied
   include_tasks: docker.yml
   when: site.type | default('external') == 'dockerGit'
+
+- name: Configure managed application units
+  include_tasks: services.yml
+  when: site.services | default([]) | length > 0
+
+- name: Run commands after application services
+  include_tasks: commands.yml
+  when: site.commands | default([]) | length > 0
+  vars:
+    command_stage: after_services
 
 - name: Normalize explicit proxy routes
   set_fact:
@@ -112,3 +146,13 @@
 
 - name: Record managed resources
   import_tasks: record.yml
+
+- name: Apply Apache changes before post-Apache commands
+  meta: flush_handlers
+  when: site.commands | default([]) | selectattr('stage', 'defined') | selectattr('stage', 'equalto', 'after_apache') | list | length > 0
+
+- name: Run commands after Apache configuration
+  include_tasks: commands.yml
+  when: site.commands | default([]) | length > 0
+  vars:
+    command_stage: after_apache

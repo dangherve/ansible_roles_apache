@@ -13,6 +13,25 @@
         servers: [ca, fr]
         type: directory
         directory: /srv/monitor
+        configuration:
+          - path: bin/collector
+            url: https://artifacts.example.com/collector
+            checksum: sha256:https://artifacts.example.com/collector.sha256
+          - path: assets
+            archive:
+              source: assets.tar.gz
+              remote_src: true
+        commands:
+          - stage: after_deploy
+            argv: [mkdir, -p, bin]
+            creates: bin
+          - argv: [make]
+            docker: {image: gcc:14}
+            run: on_deploy
+        services:
+          - name: monitor-collector.service
+            source: deploy/collector.service
+            watch: [bin/collector]
       - servername: ci
         servers: [ca]
         type: proxy

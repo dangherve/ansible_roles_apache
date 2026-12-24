@@ -1,0 +1,30 @@
+---
+- name: Inspect unit and explicitly watched files
+  stat:
+    path: "{{ item if item.startswith('/') else website.install_dir ~ '/' ~ item }}"
+    follow: true
+    checksum_algorithm: sha256
+    get_mime: false
+    get_attributes: false
+  loop: "{{ [unit_path] + (application_service.watch | default([])) }}"
+  register: _apache_unit_watch
+  no_log: true
+
+- name: Require watch entries to be regular files or missing paths
+  assert:
+    that:
+      - not item.stat.exists or item.stat.isreg | default(false)
+      - not item.stat.exists or item.stat.checksum is defined
+    fail_msg: Systemd watch entries must be readable regular files (not directories).
+  loop: "{{ _apache_unit_watch.results }}"
+  no_log: true
+
+- name: Calculate stable unit and watched-file checksums
+  set_fact:
+    _apache_unit_checksum: "{{ _apache_unit_watch.results[0].stat.checksum }}"
+    _apache_unit_fingerprint: "{{ ([unit_path] + (application_service.watch | default([])) + (_apache_unit_watch.results | map(attribute='stat') | map(attribute='checksum', default='missing') | list)) | to_json | hash('sha256') }}"
+  no_log: true
+
+- name: Determine whether the unit needs a restart
+  set_fact:
+    _apache_unit_restart: "{{ application_service.state | default('started') == 'started' and application_service.restart_on_change | default(true) | bool and unit_previous | default({}) | length > 0 and unit_previous.fingerprint | default('') != _apache_unit_fingerprint }}"

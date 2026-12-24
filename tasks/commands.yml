@@ -1,0 +1,15 @@
+---
+- name: Execute matching application commands
+  include_tasks: command.yml
+  loop: "{{ site.commands | default([]) }}"
+  loop_control:
+    loop_var: application_command
+    label: "{{ application_command.name | default(command_stage) }}"
+  when:
+    - application_command.stage | default('after_configuration') == command_stage
+    - application_command.run | default('always') == 'always' or (application_command.run == 'on_deploy' and _apache_deployment_changed) or (application_command.run == 'on_configuration' and _apache_configuration_changed) or (application_command.run == 'on_change' and (_apache_deployment_changed or _apache_configuration_changed))
+  vars:
+    command_directory: "{{ (application_command.chdir if application_command.chdir.startswith('/') else website.install_dir ~ '/' ~ application_command.chdir) if application_command.chdir is defined else (website.install_dir if command_stage != 'before_deploy' else website.install_dir | dirname) }}"
+    command_creates: "{{ (application_command.creates if application_command.creates.startswith('/') else website.install_dir ~ '/' ~ application_command.creates) if application_command.creates is defined else omit }}"
+    command_removes: "{{ (application_command.removes if application_command.removes.startswith('/') else website.install_dir ~ '/' ~ application_command.removes) if application_command.removes is defined else omit }}"
+  no_log: true

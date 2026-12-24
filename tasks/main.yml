@@ -19,6 +19,9 @@
 - name: Load managed site records
   import_tasks: registry.yml
 
+- name: Reconcile application unit ownership and lifecycle
+  import_tasks: unit-registry.yml
+
 - name: Disable or remove obsolete sites
   include_tasks: remove.yml
   loop: "{{ _apache_removals }}"

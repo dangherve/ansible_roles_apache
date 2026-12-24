@@ -1,0 +1,18 @@
+---
+- name: Manage declared application services and timers
+  include_tasks: service.yml
+  loop: "{{ site.services | default([]) }}"
+  loop_control:
+    loop_var: application_service
+    label: "{{ application_service.name }}"
+  when: not ansible_check_mode
+  vars:
+    unit_path: "/etc/systemd/system/{{ application_service.name }}"
+    unit_previous: "{{ _apache_units | selectattr('name', 'equalto', application_service.name) | first | default({}) }}"
+    unit_record_path: "{{ apache_registry_directory }}/units/{{ application_service.name }}.json"
+    unit_base_record:
+      version: 1
+      name: "{{ application_service.name }}"
+      site_id: "{{ website.id }}"
+      host: "{{ _apache_host }}"
+      stop_on_disable: "{{ application_service.stop_on_disable | default(false) | bool }}"

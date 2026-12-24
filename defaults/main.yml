@@ -111,3 +111,32 @@ apache_analyze_extra_parameters: false
 # Certbot >= 2.3 and successful staging validation). Off avoids unexpected
 # ACME requests during migration; see README for legacy certificates.
 apache_certbot_migrate_existing: false
+
+# Per-site application options (see README for full hybrid PHP/Go example):
+# configuration:
+#   - path: bin/collector          # Parent directory must exist
+#     url: https://artifacts.example.com/collector
+#     checksum: sha256:https://artifacts.example.com/collector.sha256
+#     mode: '0755'
+#   - path: assets
+#     archive:
+#       url: https://artifacts.example.com/assets.tar.gz
+#       checksum: "sha256:{{ assets_sha256 }}"
+#   # archive.source and archive.remote_src support existing trusted archives.
+# commands:
+#   - stage: after_deploy          # default stage: after_configuration
+#     argv: [mkdir, -p, bin]
+#     creates: bin                 # optional host-side guard
+#     run: always                  # always/on_deploy/on_configuration/on_change
+#     sensitive: true
+#   - argv: [make]
+#     docker: {image: gcc:14, user: '1000:1000'}  # optional, installed externally
+#     run: on_deploy
+# services:
+#   - name: example-collector.service
+#     source: deploy/collector.service  # remote source; or inline content
+#     enabled: true
+#     state: started               # started/stopped/unmanaged
+#     watch: [bin/collector, collector.yml]
+#     restart_on_change: true
+#     stop_on_disable: false

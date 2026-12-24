@@ -4,3 +4,4 @@
     path: "{{ website.install_dir }}"
     state: directory
     mode: '0755'
+  register: _apache_deploy_directory

@@ -1,13 +1,6 @@
 ---
 - name: Validate configuration operation
-  assert:
-    that:
-      - configuration.path is defined
-      - configuration.path is string
-      - configuration.path | length > 0
-      - (['replace', 'lines', 'blocks', 'template', 'content', 'source'] | intersect(configuration.keys() | list) | length) == 1
-    fail_msg: Specify path and exactly one configuration method.
-  no_log: true
+  import_tasks: validate-configuration.yml
 
 - name: Apply application configuration
   block:
@@ -22,6 +15,7 @@
         mode: "{{ configuration.mode | default(omit) }}"
         backup: false
       loop: "{{ configuration.replace | default([]) }}"
+      register: _apache_config_replace
 
     - name: Manage individual lines
       lineinfile:
@@ -36,6 +30,7 @@
         mode: "{{ configuration.mode | default(omit) }}"
         backup: false
       loop: "{{ configuration.lines | default([]) }}"
+      register: _apache_config_lines
 
     - name: Manage configuration blocks
       blockinfile:
@@ -50,6 +45,7 @@
         mode: "{{ configuration.mode | default(omit) }}"
         backup: false
       loop: "{{ configuration.blocks | default([]) }}"
+      register: _apache_config_blocks
 
     - name: Render application template
       template:
@@ -62,6 +58,7 @@
       vars:
         config: "{{ configuration.variables | default({}) }}"
       when: configuration.template is defined
+      register: _apache_config_template
 
     - name: Copy application configuration
       copy:
@@ -74,7 +71,32 @@
         mode: "{{ configuration.mode | default(omit) }}"
         backup: false
       when: configuration.source is defined or configuration.content is defined
+      register: _apache_config_copy
+
+    - name: Download application file
+      get_url:
+        url: "{{ configuration.url }}"
+        dest: "{{ config_path }}"
+        checksum: "{{ configuration.checksum }}"
+        owner: "{{ configuration.owner | default(omit) }}"
+        group: "{{ configuration.group | default(omit) }}"
+        mode: "{{ configuration.mode | default('0644') }}"
+        force: false
+      register: _apache_config_download
+      when: configuration.url is defined
+
+    - name: Extract application archive
+      include_tasks: archive.yml
+      when: configuration.archive is defined
+
+    - name: Accumulate application configuration changes
+      set_fact:
+        _apache_configuration_changed: "{{ _apache_configuration_changed | default(false) or (configuration_results | selectattr('changed') | list | length > 0) }}"
+      vars:
+        configuration_results: "{{ [_apache_config_replace, _apache_config_lines, _apache_config_blocks, _apache_config_template, _apache_config_copy, _apache_config_download] + ([_apache_config_archive, _apache_archive_directory] if configuration.archive is defined else []) }}"
+
   vars:
     config_path: "{{ configuration.path if configuration.path.startswith('/') else website.install_dir ~ '/' ~ configuration.path }}"
+    archive_cache: "{{ apache_registry_directory }}/archives/{{ website.id }}/{{ config_path | hash('sha256') }}.archive"
   no_log: "{{ configuration.sensitive | default(true) | bool }}"
   diff: false

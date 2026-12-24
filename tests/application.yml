@@ -1,0 +1,372 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create isolated application fixture
+      tempfile:
+        state: directory
+      register: fixture
+
+    - name: Test application deployment primitives
+      block:
+        - name: Create fixture directories
+          file:
+            path: "{{ fixture.path }}/{{ item }}"
+            state: directory
+          loop: [source, dest, bin, registry, registry/units]
+
+        - name: Write application fixture
+          copy:
+            dest: "{{ fixture.path }}/source/collector"
+            content: "binary v1\n"
+
+        - name: Create local tar archive
+          command:
+            argv: [tar, -cf, "{{ fixture.path }}/app.tar", -C, "{{ fixture.path }}/source", collector]
+
+        - name: Extract application archive
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {id: monitor, install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: dest
+              archive:
+                source: app.tar
+                remote_src: true
+              sensitive: false
+
+        - name: Verify extraction marks configuration changed
+          assert:
+            that: _apache_configuration_changed
+
+        - name: Reset configuration change state
+          set_fact:
+            _apache_configuration_changed: false
+
+        - name: Re-extract identical archive
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {id: monitor, install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: dest
+              archive:
+                source: app.tar
+                remote_src: true
+              sensitive: false
+
+        - name: Verify identical archive does not mark changes
+          assert:
+            that: not _apache_configuration_changed
+
+        - name: Start a local HTTP artifact fixture
+          command:
+            argv:
+              - python3
+              - -c
+              - |
+                import http.server, json, os
+                from functools import partial
+                handler = partial(http.server.SimpleHTTPRequestHandler, directory="{{ fixture.path }}")
+                with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+                    with open("{{ fixture.path }}/http.json", "w") as ready:
+                        json.dump({"port": server.server_port, "pid": os.getpid()}, ready)
+                    server.serve_forever()
+          async: 120
+          poll: 0
+          register: http_job
+
+        - name: Wait for HTTP fixture
+          wait_for:
+            path: "{{ fixture.path }}/http.json"
+            timeout: 15
+
+        - name: Read HTTP fixture address
+          slurp:
+            src: "{{ fixture.path }}/http.json"
+          register: http_info
+
+        - name: Determine fixture URL and archive checksum
+          set_fact:
+            fixture_http: "{{ http_info.content | b64decode | from_json }}"
+
+        - name: Calculate fixture SHA-256 checksums
+          stat:
+            path: "{{ fixture.path }}/{{ item }}"
+            checksum_algorithm: sha256
+          loop: [source/collector, app.tar]
+          register: fixture_checksums
+
+        - name: Download verified binary
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars: &download_vars
+            website: {id: monitor, install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: bin/collector
+              url: "http://127.0.0.1:{{ fixture_http.port }}/source/collector"
+              checksum: "sha256:{{ fixture_checksums.results[0].stat.checksum }}"
+              mode: '0755'
+              sensitive: false
+
+        - name: Verify download changed application configuration
+          assert:
+            that: _apache_configuration_changed
+
+        - name: Reset configuration change condition
+          set_fact:
+            _apache_configuration_changed: false
+
+        - name: Download identical binary again
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars: *download_vars
+
+        - name: Verify unchanged binary is not marked changed
+          assert:
+            that: not _apache_configuration_changed
+
+        - name: Download and extract verified URL archive
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {id: monitor, install_dir: "{{ fixture.path }}"}
+            apache_registry_directory: "{{ fixture.path }}/registry"
+            configuration:
+              path: url-archive
+              archive:
+                url: "http://127.0.0.1:{{ fixture_http.port }}/app.tar"
+                checksum: "sha256:{{ fixture_checksums.results[1].stat.checksum }}"
+              sensitive: false
+
+        - name: Read extracted URL archive content
+          slurp:
+            src: "{{ fixture.path }}/url-archive/collector"
+          register: extracted
+
+        - name: Verify URL archive content
+          assert:
+            that: extracted.content | b64decode == 'binary v1\n'
+
+        - name: Initialize command stage fixture
+          set_fact:
+            _apache_deployment_changed: false
+            _apache_configuration_changed: true
+
+        - name: Run commands for the selected condition only
+          include_role:
+            name: apache
+            tasks_from: commands.yml
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            command_stage: after_configuration
+            site:
+              commands:
+                - argv: [touch, changed]
+                  run: on_configuration
+                  creates: changed
+                - argv: [touch, skipped]
+                  run: on_deploy
+                - argv: [touch, wrong-stage]
+                  stage: after_services
+
+        - name: Check command execution
+          stat:
+            path: "{{ fixture.path }}/{{ item }}"
+          loop: [changed, skipped, wrong-stage]
+          register: command_files
+
+        - name: Verify correct stage and condition
+          assert:
+            that:
+              - command_files.results[0].stat.exists
+              - not command_files.results[1].stat.exists
+              - not command_files.results[2].stat.exists
+
+        - name: Create Docker CLI test double
+          copy:
+            dest: "{{ fixture.path }}/bin/docker"
+            mode: '0755'
+            content: |
+              #!/bin/sh
+              printf '%s\n' "$@" > "{{ fixture.path }}/docker-argv"
+              printf '%s' "$GREETING" > "{{ fixture.path }}/docker-env"
+
+        - name: Run container command without requiring Docker daemon
+          include_role:
+            name: apache
+            tasks_from: commands.yml
+            apply:
+              environment:
+                PATH: "{{ fixture.path }}/bin:{{ lookup('env', 'PATH') }}"
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            command_stage: after_configuration
+            site:
+              commands:
+                - docker: {image: alpine:3.22, user: '1000:1000'}
+                  argv: [echo, 'hello world']
+                  environment: {GREETING: 'a b'}
+
+        - name: Read Docker arguments
+          slurp:
+            src: "{{ fixture.path }}/docker-argv"
+          register: docker_args
+
+        - name: Read Docker environment
+          slurp:
+            src: "{{ fixture.path }}/docker-env"
+          register: docker_env
+        - name: Verify Docker argument boundaries and safe defaults
+          assert:
+            that:
+              - docker_env.content | b64decode == 'a b'
+              - (docker_args.content | b64decode).splitlines() == ['run', '--rm', '--mount', 'type=bind,src=' ~ fixture.path ~ ',dst=/workspace', '--workdir', '/workspace', '--user', '1000:1000', '--env=GREETING', 'alpine:3.22', 'echo', 'hello world']
+
+        - name: Write unit fixture
+          copy:
+            dest: "{{ fixture.path }}/monitor.service"
+            content: "[Service]\nExecStart=/bin/true\n"
+
+        - name: Calculate initial unit fingerprint
+          include_role:
+            name: apache
+            tasks_from: service-watch.yml
+          vars: &watch_vars
+            website: {install_dir: "{{ fixture.path }}"}
+            unit_path: "{{ fixture.path }}/monitor.service"
+            application_service:
+              watch: [dest/collector, missing.conf]
+
+        - name: Remember applied fingerprint
+          set_fact:
+            initial_fingerprint: "{{ _apache_unit_fingerprint }}"
+
+        - name: Change unrelated PHP source
+          copy:
+            dest: "{{ fixture.path }}/index.php"
+            content: '<?php echo "hello";'
+
+        - name: Recalculate after unrelated file changes
+          include_role:
+            name: apache
+            tasks_from: service-watch.yml
+          vars:
+            <<: *watch_vars
+            unit_previous: {fingerprint: "{{ initial_fingerprint }}"}
+
+        - name: Verify unrelated changes do not affect the service
+          assert:
+            that:
+              - initial_fingerprint == _apache_unit_fingerprint
+              - not _apache_unit_restart
+
+        - name: Update watched collector
+          copy:
+            dest: "{{ fixture.path }}/dest/collector"
+            content: "binary v2\n"
+
+        - name: Recalculate after watched file changes
+          include_role:
+            name: apache
+            tasks_from: service-watch.yml
+          vars:
+            <<: *watch_vars
+            unit_previous: {fingerprint: "{{ initial_fingerprint }}"}
+
+        - name: Verify relevant changes affect fingerprint
+          assert:
+            that:
+              - initial_fingerprint != _apache_unit_fingerprint
+              - _apache_unit_restart
+
+        - name: Load empty application unit ledger
+          include_role:
+            name: apache
+            tasks_from: unit-registry.yml
+          vars:
+            apache_registry_directory: "{{ fixture.path }}/registry"
+            _apache_plan: []
+
+        - name: Verify no units are owned
+          assert:
+            that: _apache_units == []
+        - name: Create synthetic ownership records
+          copy:
+            dest: "{{ fixture.path }}/registry/units/{{ item.name }}.json"
+            content: "{{ {'version': 1, 'host': 'ca'} | combine(item) | to_json }}"
+          loop:
+            - {name: active.service, site_id: active}
+            - {name: stale.service, site_id: active}
+            - {name: stopped.timer, site_id: disabled, stop_on_disable: true}
+            - {name: retained.service, site_id: disabled}
+            - {name: absent.service, site_id: absent}
+            - {name: orphan.service, site_id: orphan}
+
+        - name: Load synthetic ownership records without an authoritative inventory
+          include_role:
+            name: apache
+            tasks_from: unit-registry.yml
+          vars:
+            apache_registry_directory: "{{ fixture.path }}/registry"
+            apache_purge_unmanaged_sites: false
+            _apache_host: ca
+            _apache_plan: []
+
+        - name: Plan lifecycle without executing systemd
+          include_role:
+            name: apache
+            tasks_from: unit-plan.yml
+          vars: &registry_vars
+            apache_registry_directory: "{{ fixture.path }}/registry"
+            apache_purge_unmanaged_sites: false
+            _apache_host: ca
+            _apache_plan:
+              - id: active
+                state: present
+                enabled: true
+                site:
+                  services: [{name: active.service}]
+              - {id: disabled, state: disabled, enabled: false}
+              - {id: absent, state: absent, enabled: false}
+
+        - name: Verify absence, opt-in disable, and stale unit actions
+          assert:
+            that:
+              - _apache_unit_cleanup | selectattr('remove') | map(attribute='name') | sort == ['absent.service', 'stale.service']
+              - _apache_unit_cleanup | rejectattr('remove') | map(attribute='name') | list == ['stopped.timer']
+              - _apache_unit_cleanup[0].name == 'stopped.timer'
+
+        - name: Plan lifecycle with opt-in purge
+          include_role:
+            name: apache
+            tasks_from: unit-plan.yml
+          vars:
+            <<: *registry_vars
+            apache_purge_unmanaged_sites: true
+
+        - name: Verify purge includes orphan unit
+          assert:
+            that:
+              - _apache_unit_cleanup | selectattr('remove') | map(attribute='name') | sort == ['absent.service', 'orphan.service', 'stale.service']
+      always:
+        - name: Stop local HTTP fixture
+          command:
+            argv: [kill, "{{ fixture_http.pid | string }}"]
+          when: fixture_http is defined
+        - name: Clean up asynchronous fixture record
+          async_status:
+            jid: "{{ http_job.ansible_job_id }}"
+            mode: cleanup
+          when: http_job.ansible_job_id is defined
+        - name: Delete isolated application fixture
+          file:
+            path: "{{ fixture.path }}"
+            state: absent

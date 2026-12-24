@@ -24,3 +24,8 @@
 - name: Remove recorded resources
   include_tasks: purge-record.yml
   when: removal.record | length > 0
+
+- name: Remove private archive download cache
+  file:
+    path: "{{ apache_registry_directory }}/archives/{{ removal.id }}"
+    state: absent

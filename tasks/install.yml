@@ -5,3 +5,4 @@
     dest: "{{ website.install_dir }}"
     version: "{{ site.repository_version }}"
     force: "{{ site.git_force | default(true) | bool }}"
+  register: _apache_deploy_install

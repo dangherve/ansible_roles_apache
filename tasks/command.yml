@@ -1,0 +1,29 @@
+---
+- name: Execute native application command with inherited privileges
+  include_tasks: native-command.yml
+  when:
+    - application_command.docker is not defined
+    - application_command.user is not defined
+
+- name: Execute native application command as explicitly selected user
+  include_tasks:
+    file: native-command.yml
+    apply:
+      become: true
+      become_user: "{{ application_command.user }}"
+  when:
+    - application_command.docker is not defined
+    - application_command.user is defined
+
+- name: Execute containerized application command
+  command:
+    argv: "{{ ['docker', 'run', '--rm', '--mount', 'type=bind,src=' ~ website.install_dir ~ ',dst=/workspace', '--workdir', '/workspace'] + docker_user + docker_environment + [application_command.docker.image] + application_command.argv }}"
+    creates: "{{ command_creates }}"
+    removes: "{{ command_removes }}"
+    expand_argument_vars: false
+  vars:
+    docker_user: "{{ ['--user', application_command.docker.user | string] if application_command.docker.user is defined else [] }}"
+    docker_environment: "{{ application_command.environment | default({}) | list | map('regex_replace', '^', '--env=') | list }}"
+  environment: "{{ application_command.environment | default({}) }}"
+  when: application_command.docker is defined
+  no_log: "{{ application_command.sensitive | default(true) | bool }}"

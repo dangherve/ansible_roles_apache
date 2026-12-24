@@ -1,0 +1,10 @@
+---
+- name: Execute native application command
+  command:
+    argv: "{{ application_command.argv }}"
+    chdir: "{{ command_directory }}"
+    creates: "{{ command_creates }}"
+    removes: "{{ command_removes }}"
+    expand_argument_vars: false
+  environment: "{{ application_command.environment | default({}) }}"
+  no_log: "{{ application_command.sensitive | default(true) | bool }}"

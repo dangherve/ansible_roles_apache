@@ -7,9 +7,8 @@
       - site.servername is match('^[A-Za-z0-9][A-Za-z0-9-]*$')
       - site.subZone | default('') is match('^(\.[A-Za-z0-9][A-Za-z0-9-]*)*$')
       - site.state | default('present') in ['present', 'disabled', 'absent']
-      - site.servers is not defined or (site.servers is sequence and site.servers is not string and site.servers | length > 0 and site.servers | unique | length == site.servers | length)
-      - site.noReplication is not defined or site.servers is not defined
-      - not (site.noReplication | default(false) | bool) or site.mainWebServer is defined
+      - site.servers is not defined or (site.servers is sequence and site.servers is not string and site.servers | length > 0 and site.servers | unique | length == site.servers | length and site.servers | reject('string') | list | length == 0)
+      - site.noReplication is not defined
       - site.servername != '000-http-redirect'
       - (site.servername ~ (site.subZone | default(''))) is not match('^000-')
       - site.servername != '000-default'
@@ -17,16 +16,16 @@
       - site.state | default('present') != 'present' or site.type | default('external') in ['external', 'directory', 'link', 'git', 'dockerGit', 'proxy']
       - site.state | default('present') != 'present' or site.type | default('external') not in ['git', 'dockerGit'] or (site.project_repository is defined and site.repository_version is defined)
       - site.state | default('present') != 'present' or site.type | default('external') != 'link' or site.directory is defined
-      - site.state | default('present') != 'present' or site.configuration is not defined or (site.configuration is sequence and site.configuration is not string)
+      - site.state | default('present') != 'present' or site.configuration is not defined or (site.configuration is sequence and site.configuration is not string and site.configuration is not mapping)
       - site.state | default('present') != 'present' or site.specific is not defined
       - site.state | default('present') != 'present' or site.files is not defined
       - site.state | default('present') != 'present' or site.proxy is not defined or (site.proxy is sequence and site.proxy is not string and site.proxy is not mapping)
       - site.state | default('present') != 'present' or site.access is not defined or site.access is mapping
-    fail_msg: "Invalid site definition. Migrate specific/files to configuration; see README.md."
+    fail_msg: "Invalid site definition. Use servers for placement and configuration for application files; see README.md."
 
 - name: Normalize site placement
   set_fact:
-    _apache_site_servers: "{{ site.servers | default([site.mainWebServer | default(_apache_host)] if site.noReplication | default(false) | bool else []) }}"
+    _apache_site_servers: "{{ site.servers | default([]) }}"
     _apache_site_state: "{{ site.state | default('present') }}"
     _apache_site_id: "{{ site.servername }}{{ site.subZone | default('') }}"
     _apache_site_domain: "{{ site.domain | default(domain | default(site.zone | default(''))) }}"
@@ -100,18 +99,15 @@
   when: _apache_site_state == 'present' and _apache_site_selected
 
 - name: Validate application configuration methods before deployment
-  assert:
-    that:
-      - configuration.path is defined
-      - configuration.path is string
-      - configuration.path | length > 0
-      - "(['replace', 'lines', 'blocks', 'template', 'content', 'source'] | intersect(configuration.keys() | list) | length) == 1"
-    fail_msg: Specify path and exactly one supported application configuration method.
+  include_tasks: validate-configuration.yml
   loop: "{{ site.configuration | default([]) }}"
   loop_control:
     loop_var: configuration
-    label: "{{ configuration.path | default('configuration') }}"
   no_log: true
+  when: _apache_site_state == 'present' and _apache_site_selected
+
+- name: Validate application deployment options
+  include_tasks: validate-application.yml
   when: _apache_site_state == 'present' and _apache_site_selected
 
 - name: Add normalized site to plan

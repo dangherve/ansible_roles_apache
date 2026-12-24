@@ -1,0 +1,27 @@
+---
+- name: Prevent conflicting unit ownership
+  assert:
+    that:
+      - _apache_units | selectattr('name', 'equalto', item.1.name) | rejectattr('site_id', 'equalto', item.0.id) | list | length == 0
+    fail_msg: A systemd unit is already owned by another site. Remove it from that site in a separate deployment first.
+  loop: "{{ _apache_plan | selectattr('enabled') | subelements('site.services', skip_missing=true) }}"
+  loop_control:
+    label: "{{ item.1.name }}"
+  no_log: true
+
+- name: Initialize application unit cleanup plan
+  set_fact:
+    _apache_unit_cleanup: []
+
+- name: Calculate application unit cleanup plan
+  set_fact:
+    _apache_unit_cleanup: "{{ _apache_unit_cleanup + [unit_record | combine({'remove': unit_remove, 'disable': unit_disable})] }}"
+  loop: "{{ (_apache_units | selectattr('name', 'match', '.*[.]timer$') | list) + (_apache_units | rejectattr('name', 'match', '.*[.]timer$') | list) }}"
+  loop_control:
+    loop_var: unit_record
+    label: "{{ unit_record.name }}"
+  vars:
+    unit_site: "{{ _apache_plan | selectattr('id', 'equalto', unit_record.site_id) | first | default({}) }}"
+    unit_remove: "{{ (unit_site.state | default('absent' if apache_purge_unmanaged_sites | bool else 'present') == 'absent') or (unit_site.enabled | default(false) and unit_record.name not in (unit_site.site.services | default([]) | map(attribute='name') | list)) }}"
+    unit_disable: "{{ unit_site | length > 0 and not unit_site.enabled and unit_record.stop_on_disable | default(false) | bool }}"
+  when: unit_remove or unit_disable

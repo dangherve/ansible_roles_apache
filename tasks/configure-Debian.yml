@@ -45,3 +45,4 @@
     - {path: "{{ apache_config_dir }}/htpasswd", group: www-data, mode: '0750'}
     - {path: "{{ apache_acme_webroot }}/.well-known/acme-challenge", group: root, mode: '0755'}
     - {path: "{{ apache_registry_directory }}", group: root, mode: '0700'}
+    - {path: "{{ apache_registry_directory }}/units", group: root, mode: '0700'}

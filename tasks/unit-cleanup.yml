@@ -1,0 +1,35 @@
+---
+- name: Inspect owned unit before cleanup
+  stat:
+    path: "/etc/systemd/system/{{ unit_record.name }}"
+    follow: false
+  register: _apache_cleanup_unit
+
+- name: Stop and disable owned application unit
+  systemd_service:
+    name: "{{ unit_record.name }}"
+    state: stopped
+    enabled: false
+  when: _apache_cleanup_unit.stat.exists
+
+- name: Remove owned unit definition
+  file:
+    path: "/etc/systemd/system/{{ unit_record.name }}"
+    state: absent
+  when: unit_remove
+
+- name: Reload unit definitions after removal
+  systemd_service:
+    daemon_reload: true
+  when: unit_remove
+
+- name: Forget removed unit ownership
+  file:
+    path: "{{ apache_registry_directory }}/units/{{ unit_record.name }}.json"
+    state: absent
+  when: unit_remove
+
+- name: Update in-memory unit registry
+  set_fact:
+    _apache_units: "{{ _apache_units | rejectattr('name', 'equalto', unit_record.name) | list }}"
+  when: unit_remove

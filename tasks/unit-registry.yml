@@ -1,0 +1,43 @@
+---
+- name: Find ownership records for application units
+  find:
+    paths: "{{ apache_registry_directory }}/units"
+    patterns: '*.json'
+    file_type: file
+  register: _apache_unit_files
+
+- name: Read application unit ownership records
+  slurp:
+    src: "{{ item.path }}"
+  loop: "{{ _apache_unit_files.files }}"
+  register: _apache_unit_contents
+  no_log: true
+
+- name: Load application unit ownership
+  set_fact:
+    _apache_units: "{{ _apache_unit_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('from_json') | list }}"
+
+- name: Validate unit ownership records
+  assert:
+    that:
+      - item.name is match('^[A-Za-z0-9][A-Za-z0-9_.@-]*\.(service|timer)$')
+      - item.site_id is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
+      - item.host == _apache_host
+      - item.version == 1
+      - _apache_units | map(attribute='name') | unique | length == _apache_units | length
+    fail_msg: Invalid application unit ownership record.
+  loop: "{{ _apache_units }}"
+  no_log: true
+
+- name: Plan application unit reconciliation
+  import_tasks: unit-plan.yml
+
+- name: Reconcile obsolete or disabled application units
+  include_tasks: unit-cleanup.yml
+  loop: "{{ _apache_unit_cleanup }}"
+  loop_control:
+    loop_var: unit_record
+    label: "{{ unit_record.name }}"
+  vars:
+    unit_remove: "{{ unit_record.remove }}"
+  when: not ansible_check_mode

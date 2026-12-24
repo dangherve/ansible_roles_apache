@@ -1,0 +1,54 @@
+---
+- name: Validate command declarations
+  assert:
+    that:
+      - site.commands | default([]) is sequence
+      - site.commands | default([]) is not string
+      - site.commands | default([]) is not mapping
+      - site.services | default([]) is sequence
+      - site.services | default([]) is not string
+      - site.services | default([]) is not mapping
+
+- name: Validate individual commands
+  assert:
+    that:
+      - application_command is mapping
+      - application_command.argv is defined
+      - application_command.argv is sequence and application_command.argv is not string and application_command.argv is not mapping
+      - application_command.argv | length > 0
+      - application_command.argv | reject('string') | list | length == 0
+      - application_command.stage | default('after_configuration') in ['before_deploy', 'after_deploy', 'after_configuration', 'after_services', 'after_apache']
+      - application_command.run | default('always') in ['always', 'on_change', 'on_deploy', 'on_configuration']
+      - application_command.stage | default('after_configuration') != 'before_deploy' or application_command.run | default('always') == 'always'
+      - application_command.stage | default('after_configuration') != 'after_deploy' or application_command.run | default('always') != 'on_configuration'
+      - application_command.environment | default({}) is mapping
+      - application_command.chdir is not defined or application_command.chdir is string
+      - application_command.creates is not defined or application_command.creates is string
+      - application_command.removes is not defined or application_command.removes is string
+      - application_command.docker is not defined or (application_command.docker is mapping and application_command.docker.image is defined and application_command.docker.image is string and application_command.docker.image is match('^[A-Za-z0-9][A-Za-z0-9./:_@-]*$'))
+      - application_command.docker is not defined or application_command.stage | default('after_configuration') != 'before_deploy'
+      - application_command.docker is not defined or application_command.user is not defined
+      - application_command.docker is not defined or application_command.chdir is not defined
+    fail_msg: Invalid command declaration, stage or execution condition.
+  loop: "{{ site.commands | default([]) }}"
+  loop_control:
+    loop_var: application_command
+  no_log: true
+
+- name: Validate individual systemd units
+  assert:
+    that:
+      - application_service is mapping
+      - application_service.name is defined
+      - application_service.name is match('^[A-Za-z0-9][A-Za-z0-9_.@-]*\.(service|timer)$')
+      - "(['source', 'content'] | intersect(application_service.keys() | list) | length) == 1"
+      - application_service.state | default('started') in ['started', 'stopped', 'unmanaged']
+      - application_service.watch | default([]) is sequence
+      - application_service.watch | default([]) is not string
+      - application_service.watch | default([]) is not mapping
+      - application_service.watch | default([]) | reject('string') | list | length == 0
+    fail_msg: Invalid service/timer declaration; specify name and exactly one unit source or content.
+  loop: "{{ site.services | default([]) }}"
+  loop_control:
+    loop_var: application_service
+  no_log: true

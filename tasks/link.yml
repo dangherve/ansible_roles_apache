@@ -4,9 +4,11 @@
     path: "{{ site.directory }}"
     state: directory
     mode: '0775'
+  register: _apache_deploy_link_target
 
 - name: Create website symbolic link
   file:
     src: "{{ site.directory }}"
     dest: "{{ website.install_dir }}"
     state: link
+  register: _apache_deploy_link

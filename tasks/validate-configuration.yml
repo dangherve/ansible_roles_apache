@@ -1,0 +1,15 @@
+---
+- name: Check application configuration method
+  assert:
+    that:
+      - configuration is mapping
+      - configuration.path is defined
+      - configuration.path is string
+      - configuration.path | length > 0
+      - "(['replace', 'lines', 'blocks', 'template', 'content', 'source', 'url', 'archive'] | intersect(configuration.keys() | list) | length) == 1"
+      - configuration.url is not defined or (configuration.url is match('^https?://') and configuration.checksum | default('') is match('^sha256:([A-Fa-f0-9]{64}|https?://[^ ]+)$'))
+      - configuration.archive is not defined or configuration.archive is mapping
+      - configuration.archive is not defined or ((['url', 'source'] | intersect(configuration.archive.keys() | list) | length) == 1)
+      - configuration.archive is not defined or configuration.archive.url is not defined or (configuration.archive.url is match('^https?://') and configuration.archive.checksum | default('') is match('^sha256:([A-Fa-f0-9]{64}|https?://[^ ]+)$'))
+    fail_msg: Specify path and exactly one configuration method; URL downloads require a SHA-256 checksum.
+  no_log: true

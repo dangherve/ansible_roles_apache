@@ -1,0 +1,37 @@
+---
+# URL archives are cached outside the document root. The cache is not a
+# publication mechanism; the URL and checksum are supplied by the caller.
+- name: Create private cache for URL archives
+  file:
+    path: "{{ apache_registry_directory }}/archives/{{ website.id }}"
+    state: directory
+    mode: '0700'
+  when: configuration.archive.url is defined
+
+- name: Download verified archive
+  get_url:
+    url: "{{ configuration.archive.url }}"
+    checksum: "{{ configuration.archive.checksum }}"
+    dest: "{{ archive_cache }}"
+    mode: '0600'
+    force: false
+  when: configuration.archive.url is defined
+
+- name: Create archive destination
+  file:
+    path: "{{ config_path }}"
+    state: directory
+    owner: "{{ configuration.owner | default(omit) }}"
+    group: "{{ configuration.group | default(omit) }}"
+    mode: "{{ configuration.mode | default('0755') }}"
+  register: _apache_archive_directory
+
+- name: Extract trusted archive into application directory
+  unarchive:
+    src: "{{ archive_cache if configuration.archive.url is defined else (configuration.archive.source if configuration.archive.source.startswith('/') else (website.install_dir if configuration.archive.remote_src | default(false) | bool else playbook_dir ~ '/files') ~ '/' ~ configuration.archive.source) }}"
+    dest: "{{ config_path }}"
+    remote_src: "{{ configuration.archive.url is defined or configuration.archive.remote_src | default(false) | bool }}"
+    owner: "{{ configuration.owner | default(omit) }}"
+    group: "{{ configuration.group | default(omit) }}"
+  register: _apache_config_archive
+  when: not ansible_check_mode

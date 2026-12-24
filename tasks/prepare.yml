@@ -41,3 +41,11 @@
 - name: Calculate HTTP hostnames
   set_fact:
     _apache_http_names: "{{ _apache_plan | selectattr('enabled') | map(attribute='aliases') | flatten | unique | list }}"
+
+- name: Check application service names are unique across active sites
+  assert:
+    that:
+      - unit_names | unique | length == unit_names | length
+    fail_msg: A systemd unit must not be declared by more than one active site.
+  vars:
+    unit_names: "{{ _apache_plan | selectattr('enabled') | map(attribute='site') | selectattr('services', 'defined') | map(attribute='services') | flatten | map(attribute='name') | list }}"

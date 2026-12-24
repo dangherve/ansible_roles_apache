@@ -1,0 +1,76 @@
+---
+- name: Inspect systemd unit locations before claiming ownership
+  stat:
+    path: "{{ item }}/{{ application_service.name }}"
+    follow: false
+  loop: [/etc/systemd/system, /run/systemd/system, /usr/local/lib/systemd/system, /usr/lib/systemd/system, /lib/systemd/system]
+  register: _apache_existing_unit
+  when: unit_previous | length == 0
+
+- name: Check whether systemd already knows this unit
+  command:
+    argv: [systemctl, show, --property=LoadState, --value, "{{ application_service.name }}"]
+  register: _apache_unit_load
+  changed_when: false
+  failed_when: _apache_unit_load.rc not in [0, 1]
+  when: unit_previous | length == 0
+
+- name: Refuse to overwrite an unmanaged unit
+  assert:
+    that:
+      - _apache_existing_unit.results | selectattr('stat.exists', 'equalto', true) | list | length == 0
+      - _apache_unit_load.stdout | trim == 'not-found'
+    fail_msg: "Unit {{ application_service.name }} already exists outside this role's ownership. Choose a unique name or remove the external unit explicitly."
+  when: unit_previous | length == 0
+
+- name: Create private unit ownership directory
+  file:
+    path: "{{ apache_registry_directory }}/units"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+# Persist ownership before writing the unit so interrupted deployments remain
+# recoverable. Do not mark the new fingerprint until systemd succeeds.
+- name: Claim new unit before installation
+  copy:
+    dest: "{{ unit_record_path }}"
+    content: "{{ unit_base_record | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+  when: unit_previous | length == 0
+
+- name: Install managed systemd unit definition
+  copy:
+    dest: "{{ unit_path }}"
+    src: "{{ (application_service.source if application_service.source.startswith('/') else website.install_dir ~ '/' ~ application_service.source) if application_service.source is defined else omit }}"
+    remote_src: "{{ application_service.source is defined }}"
+    content: "{{ application_service.content | default(omit) }}"
+    owner: root
+    group: root
+    mode: '0644'
+    follow: false
+  register: _apache_unit_install
+  no_log: true
+  diff: false
+
+- name: Calculate fingerprint of relevant application files
+  include_tasks: service-watch.yml
+
+- name: Apply application unit state and restart only on relevant changes
+  systemd_service:
+    name: "{{ application_service.name }}"
+    daemon_reload: "{{ _apache_unit_install.changed or unit_previous.unit_checksum | default('') != _apache_unit_checksum }}"
+    enabled: "{{ application_service.enabled | default(true) | bool }}"
+    state: "{{ 'restarted' if _apache_unit_restart else (omit if application_service.state | default('started') == 'unmanaged' else application_service.state | default('started')) }}"
+
+- name: Save successfully applied unit fingerprint
+  copy:
+    dest: "{{ unit_record_path }}"
+    content: "{{ unit_base_record | combine({'fingerprint': _apache_unit_fingerprint, 'unit_checksum': _apache_unit_checksum}) | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
