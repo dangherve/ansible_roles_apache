@@ -1,12 +1,12 @@
 - name: master domain enable
   set_fact:
     masterDomain: "--domain {{ site.servername }}.{{ domain }}"
-  when: hostname == site.mainWebServer
+  when: site.mainWebServer is defined and hostname == site.mainWebServer
 
 - name: master domain
   set_fact:
     masterDomain: ""
-  when: hostname != site.mainWebServer
+  when: site.mainWebServer is not defined or  hostname != site.mainWebServer
 
 - name: certificat with main domain
   shell: "certbot certonly --non-interactive --agree-tos --{{ certbot_type }} {{ option }} --email {{ letsencrypt_email }} \

@@ -30,7 +30,7 @@
 
 - name: install db
   include_tasks: db.yml
-  when: site.db is defined and hostname == site.mainWebServer
+  when: site.db is defined and ( site.mainWebServer is not defined or  hostname == site.mainWebServer )
 
 #copy conf to site
 - name: Copy site from template

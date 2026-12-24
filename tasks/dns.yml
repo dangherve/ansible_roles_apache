@@ -7,7 +7,7 @@
     echo \"update add {{ site.servername }}-{{ hostname }}{{site.subZone |default('')}}.{{ site.zone }} 3600 CNAME {{ hostname }}.{{ site.zone }}\" >> /tmp/update.txt; \
     echo \"send\" >> /tmp/update.txt; \
     nsupdate -k /etc/bind/rndc.key -v /tmp/update.txt"
-  when: hostname == site.mainWebServer and (site.noReplication is not defined or site.noReplication == false)
+  when: site.mainWebServer is defined and hostname == site.mainWebServer and (site.noReplication is not defined or site.noReplication == false)
 
 - name: update site dns
   shell: "
@@ -16,7 +16,7 @@
     echo \"update add {{ site.servername }}-{{ hostname }}{{site.subZone |default('')}}.{{ site.zone }} 3600 CNAME {{ hostname }}.{{ site.zone }}\" >> /tmp/update.txt; \
     echo \"send\" >> /tmp/update.txt; \
     nsupdate -k /etc/bind/rndc.key -v /tmp/update.txt"
-  when: hostname != site.mainWebServer and (site.noReplication is not defined or site.noReplication == false)
+  when: site.mainWebServer is not defined  or hostname != site.mainWebServer and (site.noReplication is not defined or site.noReplication == false)
 
 
 - name: update no replication
@@ -26,5 +26,5 @@
     echo \"update add {{ site.servername }}{{site.subZone |default('')}}.{{ site.zone }}                3600 CNAME {{ hostname }}.{{ site.zone }}\" >> /tmp/update.txt; \
     echo \"send\" >> /tmp/update.txt; \
     nsupdate -k /etc/bind/rndc.key -v /tmp/update.txt"
-  when: hostname == site.mainWebServer and site.noReplication is defined and site.noReplication == true
+  when: site.noReplication is defined and hostname == site.mainWebServer and site.noReplication == true
 
