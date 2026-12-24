@@ -58,29 +58,27 @@
     fail_msg: Invalid domain, path or primary server.
   when: _apache_site_state != 'absent' and _apache_site_selected
 
-- name: Check required deployment, proxy and database parameters
-  assert:
-    that:
-      - site.type | default('external') not in ['proxy', 'dockerGit'] or ('/' in explicit_paths) or (site.ip is defined and site.port is defined)
-      - site.db is not defined or (site.dbLogin is defined and site.dbPass is defined and mysql_root_password is defined)
-      - site.access is not defined or site.access.users is not defined or (site.access.users is sequence and site.access.users is not string and site.access.users is not mapping)
-    fail_msg: A root proxy, database or authentication definition is incomplete.
-  vars:
-    explicit_paths: "{{ (site.proxy | default([]) | selectattr('path', 'defined') | map(attribute='path') | list) + (site.proxy | default([]) | selectattr('name', 'defined') | map(attribute='name') | list) }}"
-  when: _apache_site_state == 'present' and _apache_site_selected
+- name: Initialize normalized proxy routes
+  set_fact:
+    _apache_site_proxies: []
 
-- name: Validate explicit proxy route definitions
-  assert:
-    that:
-      - proxy is mapping
-      - proxy.path | default(proxy.name | default('/')) is match('^/[^\s"]*$')
-      - proxy.url is defined or proxy.ip is defined
-      - proxy.url is not defined or proxy.url is match('^(https?|wss?)://[^\s"]+$')
-    fail_msg: Each proxy route needs a valid path and URL or legacy IP.
+- name: Normalize and validate proxy route definitions
+  include_tasks: prepare-proxy.yml
   loop: "{{ site.proxy | default([]) }}"
   loop_control:
     loop_var: proxy
     label: "{{ proxy.path | default(proxy.name | default('/')) }}"
+  vars:
+    proxy_path: "{{ proxy.path | default(proxy.name | default('/') | regex_replace('^(?!/)', '/')) }}"
+  when: _apache_site_state == 'present' and _apache_site_selected
+
+- name: Check required deployment, proxy and database parameters
+  assert:
+    that:
+      - site.type | default('external') not in ['proxy', 'dockerGit'] or ('/' in (_apache_site_proxies | map(attribute='path') | list)) or (site.ip is defined and site.port is defined)
+      - site.db is not defined or (site.dbLogin is defined and site.dbPass is defined and mysql_root_password is defined)
+      - site.access is not defined or site.access.users is not defined or (site.access.users is sequence and site.access.users is not string and site.access.users is not mapping)
+    fail_msg: A root proxy, database or authentication definition is incomplete.
   when: _apache_site_state == 'present' and _apache_site_selected
 
 - name: Prevent invalid or empty site passwords
@@ -130,5 +128,6 @@
       install_dir: "{{ _apache_install_dir }}"
       link_target: "{{ site.directory | default('') if site.type | default('external') == 'link' else '' }}"
       document_root: "{{ site.document_root | default(_apache_install_dir ~ (('/' ~ site.subDirectory.lstrip('/')) if site.subDirectory | default('') | length > 0 else '')) }}"
+      proxies: "{{ _apache_site_proxies }}"
       site: "{{ site }}"
   no_log: true

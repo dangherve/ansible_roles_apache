@@ -38,6 +38,17 @@
         proxy:
           - path: /
             url: http://127.0.0.1:8001/
+          - name: chipieCam
+            ip: 10.8.3.7
+          - name: /existing
+            ip: 10.8.3.8
+          - name: nested/
+            ip: 10.8.3.9
+          - name: /already/
+            ip: 10.8.3.10
+          - name: ignored
+            path: /explicit
+            url: http://127.0.0.1:8002
       - servername: external
         servers: [fr]
       - servername: oldsite
@@ -68,6 +79,33 @@
           - _apache_plan[0].document_root == '/srv/monitor/public'
           - _apache_plan[1].certificate == 'ci.example.com'
           - _apache_plan[1].certificate_domains == ['ci.example.com']
+    - name: Verify legacy proxy normalization and explicit path precedence
+      assert:
+        that:
+          - _apache_plan[1].proxies == expected
+      vars:
+        expected:
+          - {path: '/', url: 'http://127.0.0.1:8001/', websocket: false}
+          - {path: '/chipieCam', url: 'http://10.8.3.7:80', websocket: false}
+          - {path: '/existing', url: 'http://10.8.3.8:80', websocket: false}
+          - {path: '/nested/', url: 'http://10.8.3.9:80/', websocket: false}
+          - {path: '/already/', url: 'http://10.8.3.10:80/', websocket: false}
+          - {path: '/explicit', url: 'http://127.0.0.1:8002', websocket: false}
+    - name: Render legacy and explicit routes from the site plan
+      set_fact:
+        legacy_proxy_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
+      vars:
+        website: "{{ _apache_plan[1] }}"
+        site: "{{ website.site }}"
+        _apache_access: {}
+        _apache_proxies: "{{ website.proxies }}"
+    - name: Check legacy routes are rendered with matching slash conventions
+      assert:
+        that:
+          - '"ProxyPass \"/chipieCam\" \"http://10.8.3.7:80\"" in legacy_proxy_conf'
+          - '"ProxyPassReverse \"/chipieCam\" \"http://10.8.3.7:80\"" in legacy_proxy_conf'
+          - '"ProxyPass \"/nested/\" \"http://10.8.3.9:80/\"" in legacy_proxy_conf'
+          - '"ProxyPass \"/explicit\" \"http://127.0.0.1:8002\"" in legacy_proxy_conf'
     - name: Render redirects without touching server files
       set_fact:
         redirect: "{{ lookup('template', '../templates/http-redirect.conf.j2') }}"
@@ -144,3 +182,25 @@
           - "'monitor.admin.example.com' in _apache_plan[0].aliases"
           - not _apache_plan[1].enabled
           - _apache_plan[2].enabled
+
+    - name: Reject an explicit path without a leading slash
+      block:
+        - name: Try invalid explicit proxy path
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - servername: invalid
+                proxy:
+                  - path: missing-slash
+                    name: /valid-legacy-name
+                    ip: 10.8.3.7
+        - name: Fail if invalid explicit path was accepted
+          fail:
+            msg: Invalid explicit path was accepted.
+      rescue:
+        - name: Verify explicit path validation rejected the route
+          assert:
+            that:
+              - ansible_failed_result.msg == 'Each proxy route needs a valid path and URL or legacy IP.'

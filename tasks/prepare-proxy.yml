@@ -1,0 +1,21 @@
+---
+- name: Validate proxy route definition
+  assert:
+    that:
+      - proxy is mapping
+      - proxy_path is match('^/[^\s"]*$')
+      - proxy.url is defined or proxy.ip is defined
+      - proxy.url is not defined or proxy.url is match('^(https?|wss?)://[^\s"]+$')
+    fail_msg: Each proxy route needs a valid path and URL or legacy IP.
+
+- name: Record normalized proxy route
+  set_fact:
+    _apache_site_proxies: "{{ _apache_site_proxies + [route] }}"
+  vars:
+    # Only legacy name-based routes receive automatic slash matching for generated URLs.
+    backend_suffix: "{{ '' if proxy.path is not defined and not proxy_path.endswith('/') else '/' }}"
+    route:
+      path: "{{ proxy_path }}"
+      url: "{{ proxy.url | default((proxy.protocol | default('http')) ~ '://' ~ (proxy.ip | default('')) ~ ':' ~ (proxy.port | default(80)) ~ backend_suffix) }}"
+      websocket: "{{ proxy.websocket | default(false) | bool }}"
+  no_log: true

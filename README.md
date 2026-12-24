@@ -91,7 +91,7 @@ The packaged `certbot.timer` is enabled by default, and its successful-renewal d
 
 ## Reverse proxy
 
-Use a `proxy` list on any site. A route consists of `path` (default `/`), `url` and optional `websocket: true`. Specific paths are rendered before the root route. Existing `name`, `protocol`, `ip`, `port` mappings remain accepted. Existing `type: proxy` or `type: dockerGit` with top-level `ip` and `port` still creates a root route if none is defined; `httpsNotSupported: true` selects HTTP instead of the legacy HTTPS default. Explicit URLs are preferred.
+Use a `proxy` list on any site. A route consists of `path` (default `/`), `url` and optional `websocket: true`. Specific paths are rendered before the root route. Existing `name`, `protocol`, `ip`, `port` mappings remain accepted. Legacy names such as `chipieCam` are normalized to `/chipieCam` (existing leading and trailing slashes are preserved); generated legacy backend URLs use the same trailing-slash convention. An explicit `path` takes precedence over `name` and must start with `/`. Explicit URLs are not rewritten. Existing `type: proxy` or `type: dockerGit` with top-level `ip` and `port` still creates a root route if none is defined; `httpsNotSupported: true` selects HTTP instead of the legacy HTTPS default. Explicit URLs are preferred.
 
 ```yaml
 proxy:

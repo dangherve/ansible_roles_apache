@@ -5,7 +5,7 @@
     _apache_records: []
     _apache_deployment_changed: false
     _apache_configuration_changed: false
-    _apache_proxies: []
+    _apache_proxies: "{{ website.proxies }}"
     _apache_access: "{{ site.access | default({'users': site.auth | default([])}) }}"
   no_log: true
 
@@ -96,19 +96,6 @@
   when: site.commands | default([]) | length > 0
   vars:
     command_stage: after_services
-
-- name: Normalize explicit proxy routes
-  set_fact:
-    _apache_proxies: "{{ _apache_proxies + [route] }}"
-  vars:
-    route:
-      path: "{{ proxy.path | default(proxy.name | default('/')) }}"
-      url: "{{ proxy.url | default((proxy.protocol | default('http')) ~ '://' ~ (proxy.ip | default('')) ~ ':' ~ (proxy.port | default(80)) ~ '/') }}"
-      websocket: "{{ proxy.websocket | default(false) | bool }}"
-  loop: "{{ site.proxy | default([]) }}"
-  loop_control:
-    loop_var: proxy
-  no_log: true
 
 - name: Add legacy root proxy if no explicit root route exists
   set_fact:
