@@ -167,6 +167,28 @@
           - "'SSLProxyVerify require' in proxy_conf"
           - "'upgrade=websocket' in proxy_conf"
           - "proxy_conf.index('ProxyPass \"/api/v1/ws\"') < proxy_conf.index('ProxyPass \"/\"')"
+    - name: Render explicit index settings without joining Apache directives
+      set_fact:
+        index_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
+      vars:
+        website: "{{ _apache_plan[0] }}"
+        site: "{{ website.site | combine({'indexes': item}) }}"
+        _apache_proxies: []
+        _apache_access: {}
+      loop: [true, false, 'Indexes', 'no']
+      register: index_render
+
+    - name: Verify Options and AllowOverride occupy separate lines
+      assert:
+        that:
+          - line in item.ansible_facts.index_conf.splitlines()
+          - "'        AllowOverride None' in item.ansible_facts.index_conf.splitlines()"
+      vars:
+        line: "        Options FollowSymLinks MultiViews{{ ' Indexes' if item.item | string | lower in ['true', 'yes', 'indexes'] else '' }}"
+      loop: "{{ index_render.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
     - name: Build secondary-host site plan
       include_role:
         name: apache

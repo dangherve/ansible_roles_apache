@@ -33,13 +33,7 @@
   import_tasks: http.yml
 
 - name: Configure enabled websites
-  include_tasks: site.yml
-  loop: "{{ _apache_plan | selectattr('enabled') | list }}"
-  loop_control:
-    loop_var: website
-    label: "{{ website.id }}"
-  vars:
-    site: "{{ website.site }}"
+  import_tasks: deploy-sites.yml
 
 - name: Report frequently used extra directives
   include_tasks: analyze.yml

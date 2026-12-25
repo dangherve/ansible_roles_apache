@@ -103,9 +103,11 @@
 
 - name: Validate application configuration methods before deployment
   include_tasks: validate-configuration.yml
-  loop: "{{ site.configuration | default([]) }}"
+  loop: "{{ range(site.configuration | default([]) | length) | list }}"
   loop_control:
-    loop_var: configuration
+    loop_var: _apache_configuration_index
+  vars:
+    configuration: "{{ site.configuration[_apache_configuration_index] }}"
   no_log: true
   when: _apache_site_state == 'present' and _apache_site_selected
 

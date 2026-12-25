@@ -1,0 +1,125 @@
+---
+# Run through multihost.sh: each inventory host uses its own temporary paths.
+- hosts: all
+  connection: local
+  strategy: linear
+  gather_facts: false
+  vars:
+    domain: example.test
+    apache_dest_dir: "{{ test_root }}/{{ inventory_hostname }}/www"
+    apache_config_dir: "{{ test_root }}/{{ inventory_hostname }}/apache"
+    apache_registry_directory: "{{ test_root }}/{{ inventory_hostname }}/registry"
+    _apache_registry: []
+    _apache_units: []
+    DnsHost: []
+    shared_alpha:
+      servername: alpha
+      type: directory
+      configuration:
+        - path: config.php
+          lines:
+            - value: "{{ inventory_hostname }}"
+          create: true
+    shared_photo:
+      servername: photo
+      type: directory
+      indexes: "{{ inventory_hostname == 'ca' }}"
+      configuration:
+        - path: config.php
+          lines:
+            - value: "{{ inventory_hostname }}"
+          create: true
+    shared_codenames:
+      servername: codenamesplus
+      type: directory
+    shared_vpn:
+      servername: vpn
+      type: directory
+      configuration:
+        - path: host.txt
+          content: "{{ inventory_hostname }}"
+    apache_vhosts: "{{ ca_sites if inventory_hostname == 'ca' else fr_sites }}"
+    ca_sites:
+      - "{{ shared_vpn }}"
+      - "{{ shared_alpha }}"
+      - "{{ shared_photo }}"
+      - {servername: caonly, type: directory}
+      - "{{ shared_codenames }}"
+      - {servername: paused, state: disabled}
+      - {servername: selected, type: directory, servers: [fr]}
+      - {servername: photo, subZone: .admin, type: external}
+    fr_sites:
+      - "{{ shared_photo }}"
+      - "{{ shared_codenames }}"
+      - "{{ shared_alpha }}"
+      - {servername: fronly, type: directory}
+      - {servername: selected, type: directory, servers: [fr]}
+      - "{{ shared_vpn }}"
+      - {servername: removed, state: absent}
+    expected_order: [alpha, caonly, codenamesplus, fronly, paused, photo, photo.admin, removed, selected, vpn]
+    expected_deployed: "{{ ['alpha', 'caonly', 'codenamesplus', 'photo', 'photo.admin', 'vpn'] if inventory_hostname == 'ca' else ['alpha', 'codenamesplus', 'fronly', 'photo', 'selected', 'vpn'] }}"
+  tasks:
+    - name: Create isolated host paths
+      file:
+        path: "{{ item }}"
+        state: directory
+      loop:
+        - "{{ apache_dest_dir }}"
+        - "{{ apache_config_dir }}/sites-available"
+        - "{{ apache_config_dir }}/htpasswd"
+        - "{{ apache_registry_directory }}"
+
+    - name: Build the production site plan
+      include_role:
+        name: apache
+        tasks_from: prepare.yml
+        public: true
+
+    - name: Verify common schedule and local plan
+      assert:
+        that:
+          - _apache_ordered_ids == expected_order
+          - _apache_plan_by_id.photo.certificate == 'photo-' ~ inventory_hostname ~ '.example.test'
+          - _apache_plan_by_id.photo.site.configuration[0].lines[0].value == inventory_hostname
+          - _apache_plan_by_id.codenamesplus.site.configuration is not defined
+          - _apache_plan_by_id.selected.enabled == (inventory_hostname == 'fr')
+
+    - name: Deploy using the production dispatcher and application tasks
+      include_role:
+        name: apache
+        tasks_from: deploy-sites.yml
+        public: true
+
+    - name: Check local configuration and absence of leaked configuration
+      stat:
+        path: "{{ apache_dest_dir }}/{{ item }}"
+      loop: [photo/config.php, codenamesplus/config.php, selected, paused, removed]
+      register: site_files
+
+    - name: Read local photo and VPN configuration
+      slurp:
+        src: "{{ apache_dest_dir }}/{{ item }}"
+      loop: [alpha/config.php, photo/config.php, vpn/host.txt]
+      register: configs
+
+    - name: Read rendered Photo virtual host
+      slurp:
+        src: "{{ apache_config_dir }}/sites-available/photo_ssl.conf"
+      register: photo_vhost
+
+    - name: Verify host isolation and local website placement
+      assert:
+        that:
+          - _test_deployed_ids == expected_deployed
+          - site_files.results[0].stat.exists
+          - not site_files.results[1].stat.exists
+          - site_files.results[2].stat.exists == (inventory_hostname == 'fr')
+          - not site_files.results[3].stat.exists
+          - not site_files.results[4].stat.exists
+          - configs.results[0].content | b64decode | trim == inventory_hostname
+          - configs.results[1].content | b64decode | trim == inventory_hostname
+          - configs.results[2].content | b64decode | trim == inventory_hostname
+          - "'        AllowOverride None' in (photo_vhost.content | b64decode).splitlines()"
+          - options_line in (photo_vhost.content | b64decode).splitlines()
+      vars:
+        options_line: "        Options FollowSymLinks MultiViews{{ ' Indexes' if inventory_hostname == 'ca' else '' }}"

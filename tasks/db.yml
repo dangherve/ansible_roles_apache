@@ -8,6 +8,10 @@
   register: _apache_db_create
   no_log: true
 
+- name: Track database creation for this site
+  set_fact:
+    _apache_site_database_created: "{{ _apache_db_create.changed }}"
+
 - name: Configure application database user
   mysql_user:
     name: "{{ site.dbLogin }}"

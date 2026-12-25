@@ -21,12 +21,19 @@
     _apache_plan: []
     _apache_host: "{{ hostname | default(inventory_hostname) }}"
 
-- name: Calculate website names and ownership on this host
-  include_tasks: prepare-site.yml
-  loop: "{{ apache_vhosts }}"
-  loop_control:
-    loop_var: site
-    label: "{{ site.servername | default('unnamed') }}"
+# Validate identifiers before building a lookup (duplicate keys would be lost).
+- name: Validate website identifiers
+  assert:
+    that:
+      - apache_vhosts | reject('mapping') | list | length == 0
+      - apache_vhosts | rejectattr('servername', 'defined') | list | length == 0
+      - apache_vhosts | map(attribute='servername') | reject('string') | list | length == 0
+      - apache_vhosts | map(attribute='subZone', default='') | reject('string') | list | length == 0
+    fail_msg: "Invalid site definition for <unnamed>. Each declaration needs a string servername and optional string subZone."
+
+- name: Calculate local website identifiers
+  set_fact:
+    _apache_declared_ids: "{{ apache_vhosts | map(attribute='servername') | zip(apache_vhosts | map(attribute='subZone', default='')) | map('join') | list }}"
 
 - name: Check site identifiers are unique
   assert:
@@ -38,7 +45,34 @@
       {{ ', ' if not loop.first else '' }}{{ name }}
       {%- endfor %}
   vars:
-    site_ids: "{{ _apache_plan | map(attribute='id') | list }}"
+    site_ids: "{{ _apache_declared_ids }}"
+
+- name: Index local website declarations
+  set_fact:
+    _apache_declared_sites: "{{ dict(_apache_declared_ids | zip(apache_vhosts)) }}"
+  no_log: true
+
+# Under the linear strategy every participating host has published its IDs
+# before this task. Share only names, never host-specific site dictionaries.
+- name: Calculate common ordered website identifiers
+  set_fact:
+    _apache_ordered_ids: "{{ (ansible_play_batch | map('extract', hostvars, '_apache_declared_ids') | select('defined') | flatten + _apache_declared_ids) | unique(case_sensitive=true) | sort(case_sensitive=true) }}"
+
+- name: Calculate website names and ownership on this host
+  include_tasks: prepare-dispatch.yml
+  loop: "{{ _apache_ordered_ids }}"
+  loop_control:
+    loop_var: _apache_prepare_id
+
+- name: Index normalized website plans
+  set_fact:
+    _apache_plan_by_id: "{{ dict(_apache_plan | map(attribute='id') | zip(_apache_plan)) }}"
+  no_log: true
+
+- name: Preserve local declaration order for validation and lifecycle
+  set_fact:
+    _apache_plan: "{{ _apache_declared_ids | map('extract', _apache_plan_by_id) | list }}"
+  no_log: true
 
 - name: Check active HTTPS aliases are unique
   assert:

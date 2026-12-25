@@ -71,6 +71,8 @@ apache_vhosts:
 
 Without `servers`, all hosts executing the role receive the site. The values in `servers` and `mainWebServer` refer to `hostname` (or `inventory_hostname` if no hostname variable is defined). A single server implicitly becomes the primary, and the site uses only its global hostname. Multiple servers use both the global alias and per-host names, with the global CNAME pointing at the primary. If no primary is declared for a replicated site, only per-host CNAMEs and certificates are managed. A host excluded by the explicit list has its website disabled, not automatically destroyed. The old `noReplication` option is no longer accepted; explicitly use `servers: [primary]` for a single-host site.
 
+Sites are prepared and deployed in a common, case-sensitive alphabetical order of site identifiers (servername plus subZone) across the current play batch. Each host resolves its own declaration and normalized plan; hosts without that site or excluded by placement skip deployment. Use Ansible's default `linear` strategy and multiple forks to process the same site concurrently across hosts. With `serial`, synchronization is per batch; the `free` strategy cannot guarantee a common order. Do not rely on the relative order of site declarations for cross-site dependencies. Nested operations such as DNS updates retain their existing placement and safety controls.
+
 | Configuration | Names |
 |---|---|
 | Replicated `monitor`, `subZone: .admin`, CA primary | CA: `monitor-ca.admin.example.com` and `monitor.admin.example.com`; FR: `monitor-fr.admin.example.com` and the global alias |
@@ -294,6 +296,7 @@ export ANSIBLE_ROLES_PATH="$(dirname "$PWD")"
 for test in render configuration registry dns application; do
     ansible-playbook -i localhost, -c local "tests/$test.yml" || exit 1
 done
+sh tests/multihost.sh
 ```
 
-These cover placement, virtual host rendering, local application configuration, registry deletion safeguards, DNS transaction generation, archive extraction/idempotence, command conditions, mocked Docker argv, verified HTTP downloads, systemd restart decisions, and unit ownership cleanup planning. A deployment on a test Apache/BIND host is still required for end-to-end TLS, access control, site lifecycle, Certbot, Docker, systemd and database validation.
+These cover placement, virtual host rendering, local application configuration, registry deletion safeguards, DNS transaction generation, archive extraction/idempotence, command conditions, mocked Docker argv, verified HTTP downloads, systemd restart decisions, and unit ownership cleanup planning. The multi-host test runs the actual prepare/deployment dispatchers and application configuration against two isolated local inventory hosts with different order and membership; it substitutes TLS/registry boundaries and checks the rendered vhost and actual Ansible include grouping. A deployment on a test Apache/BIND host is still required for end-to-end TLS, access control, site lifecycle, Certbot, Docker, systemd and database validation.

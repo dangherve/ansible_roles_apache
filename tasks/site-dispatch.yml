@@ -1,0 +1,9 @@
+---
+- name: Configure website selected for this host
+  include_tasks: site.yml
+  vars:
+    website: "{{ _apache_plan_by_id[_apache_deploy_id] }}"
+    site: "{{ _apache_plan_by_id[_apache_deploy_id].site }}"
+  when:
+    - _apache_deploy_id in _apache_plan_by_id
+    - _apache_plan_by_id[_apache_deploy_id].enabled

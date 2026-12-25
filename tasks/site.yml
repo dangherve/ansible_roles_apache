@@ -9,6 +9,7 @@
     _apache_records: []
     _apache_deployment_changed: false
     _apache_configuration_changed: false
+    _apache_site_database_created: false
     _apache_proxies: "{{ website.proxies }}"
     _apache_access: "{{ site.access | default({'users': site.auth | default([])}) }}"
   no_log: true
@@ -75,10 +76,11 @@
 
 - name: Apply generic application configuration
   include_tasks: configuration.yml
-  loop: "{{ site.configuration | default([]) }}"
+  loop: "{{ range(site.configuration | default([]) | length) | list }}"
   loop_control:
-    loop_var: configuration
-    label: "{{ configuration.path | default('configuration') }}"
+    loop_var: _apache_configuration_index
+  vars:
+    configuration: "{{ site.configuration[_apache_configuration_index] }}"
   no_log: true
 
 - name: Run commands after configuration

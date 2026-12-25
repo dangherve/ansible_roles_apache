@@ -1,0 +1,8 @@
+---
+# Ansible groups dynamic includes by their loop values. A normalized site
+# dictionary contains different certificate names/paths on every host.
+- name: Deploy websites by common identifier
+  include_tasks: site-dispatch.yml
+  loop: "{{ _apache_ordered_ids }}"
+  loop_control:
+    loop_var: _apache_deploy_id

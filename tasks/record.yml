@@ -4,7 +4,7 @@
 - name: Determine whether installation is owned
   set_fact:
     _apache_owned_install: "{{ site.type | default('external') in ['git', 'dockerGit', 'directory', 'link'] and ((_apache_previous.install_dir | default('') == website.install_dir and _apache_previous.owned_install | default(false)) or not _apache_install_before.stat.exists or (site.cleanup_data | default(false) | bool and site.type | default('external') != 'link')) }}"
-    _apache_owned_database: "{{ site.db is defined and (website.primary == '' or website.primary == _apache_host) and ((_apache_previous.database | default('') == site.db | default('') and _apache_previous.owned_database | default(false)) or _apache_db_create.changed | default(false) or site.cleanup_database | default(false) | bool) }}"
+    _apache_owned_database: "{{ site.db is defined and (website.primary == '' or website.primary == _apache_host) and ((_apache_previous.database | default('') == site.db | default('') and _apache_previous.owned_database | default(false)) or _apache_site_database_created | default(false) or site.cleanup_database | default(false) | bool) }}"
   no_log: true
 
 - name: Write managed site registry entry without secrets

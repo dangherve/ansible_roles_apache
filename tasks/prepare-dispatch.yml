@@ -1,0 +1,8 @@
+---
+# Every host enters this wrapper in the same order, even if it has no
+# declaration for this ID. Resolve the definition only on the owning host.
+- name: Normalize locally declared website
+  include_tasks: prepare-site.yml
+  vars:
+    site: "{{ _apache_declared_sites[_apache_prepare_id] }}"
+  when: _apache_prepare_id in _apache_declared_sites
