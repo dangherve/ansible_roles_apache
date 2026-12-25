@@ -54,3 +54,17 @@ for task_file, expected in [('prepare-site.yml', 5), ('site.yml', 4)]:
     assert shared == expected, (task_file, groups, shared, expected)
 print('Verified shared preparation and deployment includes on both hosts.')
 PY
+
+# Normal site disable/absence must still remove current HTTPS configuration.
+# The isolated fixture must not reload the real Apache installation.
+cat > "$fixture/roles/apache/handlers/main.yml" <<'YAML'
+---
+- name: Record Apache restart notification
+  debug:
+    msg: Apache restart would be requested.
+  listen: restart apache
+YAML
+cp "$role/tests/lifecycle.yml" "$fixture/lifecycle.yml"
+ANSIBLE_ROLES_PATH="$fixture/roles" ANSIBLE_NOCOLOR=1 \
+    ansible-playbook -i localhost, -c local "$fixture/lifecycle.yml" \
+    -e "test_root=$fixture"

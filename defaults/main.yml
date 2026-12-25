@@ -107,11 +107,6 @@ apache_analyze_extra_parameters: false
 #   - servername: oldsite
 #     state: absent
 
-# Migrate old apache/standalone lineages with Certbot reconfigure (requires
-# Certbot >= 2.3 and successful staging validation). Off avoids unexpected
-# ACME requests during migration; see README for legacy certificates.
-apache_certbot_migrate_existing: false
-
 # Per-site application options (see README for full hybrid PHP/Go example):
 # configuration:
 #   - path: bin/collector          # Parent directory must exist

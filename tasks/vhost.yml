@@ -6,7 +6,6 @@
   loop:
     - "{{ website.id }}_ssl.conf"
     - "000-{{ website.id }}_ssl.conf"
-    - "{{ website.id }}-le-ssl.conf"
   register: _apache_previous_links
 
 - name: Inspect previous site configuration
@@ -36,12 +35,6 @@
     - name: Disable alternate site link
       file:
         path: "{{ apache_site_enabled_location }}/{{ '' if website.default_site else '000-' }}{{ website.id }}_ssl.conf"
-        state: absent
-      notify: restart apache
-
-    - name: Disable Certbot-generated site
-      file:
-        path: "{{ apache_site_enabled_location }}/{{ website.id }}-le-ssl.conf"
         state: absent
       notify: restart apache
 
@@ -84,11 +77,6 @@
     - name: Report invalid virtual host
       fail:
         msg: "Apache configuration test failed for {{ website.id }}. Previous managed site files and links were restored when available; inspect the configuration before restarting."
-
-- name: Remove obsolete Certbot-generated site file
-  file:
-    path: "{{ apache_site_available_location }}/{{ website.id }}-le-ssl.conf"
-    state: absent
 
 - name: Remove temporary configuration backup after validation
   file:

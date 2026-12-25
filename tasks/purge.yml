@@ -1,12 +1,8 @@
 ---
 - name: Remove website configuration
   file:
-    path: "{{ apache_site_available_location }}/{{ removal.id }}{{ item }}"
+    path: "{{ apache_site_available_location }}/{{ removal.id }}_ssl.conf"
     state: absent
-  loop:
-    - .conf
-    - _ssl.conf
-    - -le-ssl.conf
 
 - name: Remove website password file
   file:

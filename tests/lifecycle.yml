@@ -1,0 +1,99 @@
+---
+# Runs with the isolated role/handler provided by tests/multihost.sh.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    apache_config_dir: "{{ test_root }}/lifecycle"
+    apache_registry_directory: "{{ test_root }}/lifecycle/registry"
+    apache_site_available_location: "{{ apache_config_dir }}/sites-available"
+    apache_site_enabled_location: "{{ apache_config_dir }}/sites-enabled"
+  tasks:
+    - name: Create isolated lifecycle directories
+      file:
+        path: "{{ item }}"
+        state: directory
+      loop:
+        - "{{ apache_site_available_location }}"
+        - "{{ apache_site_enabled_location }}"
+        - "{{ apache_config_dir }}/htpasswd"
+        - "{{ apache_registry_directory }}"
+
+    - name: Create current and legacy configuration fixtures
+      copy:
+        dest: "{{ apache_site_available_location }}/{{ item }}"
+        content: "fixture {{ item }}\n"
+      loop: [site_ssl.conf, site.conf, site-le-ssl.conf, other_ssl.conf]
+
+    - name: Create current and legacy enabled links
+      file:
+        src: "{{ apache_site_available_location }}/{{ item.src }}"
+        path: "{{ apache_site_enabled_location }}/{{ item.name }}"
+        state: link
+      loop:
+        - {src: site_ssl.conf, name: site_ssl.conf}
+        - {src: site_ssl.conf, name: 000-site_ssl.conf}
+        - {src: site.conf, name: site.conf}
+        - {src: site.conf, name: 000.conf}
+        - {src: site-le-ssl.conf, name: site-le-ssl.conf}
+        - {src: other_ssl.conf, name: other_ssl.conf}
+
+    - name: Create site password file
+      copy:
+        dest: "{{ apache_config_dir }}/htpasswd/site"
+        content: 'test'
+        mode: '0600'
+
+    - name: Disable a current site
+      include_role:
+        name: apache
+        tasks_from: remove.yml
+      vars:
+        removal: {id: site, state: disabled, record: {}}
+
+    - name: Inspect current HTTPS files after disable
+      stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - "{{ apache_site_available_location }}/site_ssl.conf"
+        - "{{ apache_site_enabled_location }}/site_ssl.conf"
+        - "{{ apache_site_enabled_location }}/000-site_ssl.conf"
+        - "{{ apache_config_dir }}/htpasswd/site"
+      register: disabled
+
+    - name: Verify disable removes only current enabled links
+      assert:
+        that:
+          - disabled.results[0].stat.exists
+          - not disabled.results[1].stat.exists
+          - not disabled.results[2].stat.exists
+          - disabled.results[3].stat.exists
+
+    - name: Remove a current site
+      include_role:
+        name: apache
+        tasks_from: remove.yml
+      vars:
+        removal: {id: site, state: absent, record: {}}
+
+    - name: Inspect current, legacy and unrelated files after absence
+      stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - "{{ apache_site_available_location }}/site_ssl.conf"
+        - "{{ apache_config_dir }}/htpasswd/site"
+        - "{{ apache_site_available_location }}/site.conf"
+        - "{{ apache_site_available_location }}/site-le-ssl.conf"
+        - "{{ apache_site_enabled_location }}/site.conf"
+        - "{{ apache_site_enabled_location }}/site-le-ssl.conf"
+        - "{{ apache_site_enabled_location }}/000.conf"
+        - "{{ apache_site_enabled_location }}/other_ssl.conf"
+      register: absent
+
+    - name: Verify current resources are deleted and legacy cleanup is separate
+      assert:
+        that:
+          - absent.results[:2] | selectattr('stat.exists') | list | length == 0
+          - absent.results[2:] | rejectattr('stat.exists') | list | length == 0

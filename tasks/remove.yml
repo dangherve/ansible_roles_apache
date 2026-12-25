@@ -1,33 +1,14 @@
 ---
-- name: Disable website virtual hosts
+- name: Disable website HTTPS virtual host
   file:
-    path: "{{ apache_site_enabled_location }}/{{ removal.id }}{{ item }}"
+    path: "{{ apache_site_enabled_location }}/{{ removal.id }}_ssl.conf"
     state: absent
-  loop:
-    - .conf
-    - _ssl.conf
-    - -le-ssl.conf
   notify: restart apache
 
 - name: Disable default HTTPS site link
   file:
     path: "{{ apache_site_enabled_location }}/000-{{ removal.id }}_ssl.conf"
     state: absent
-  notify: restart apache
-
-- name: Inspect legacy default-site link
-  stat:
-    path: "{{ apache_site_enabled_location }}/000.conf"
-    follow: false
-  register: _apache_remove_default
-
-- name: Disable matching legacy default-site link
-  file:
-    path: "{{ apache_site_enabled_location }}/000.conf"
-    state: absent
-  when:
-    - _apache_remove_default.stat.islnk | default(false)
-    - _apache_remove_default.stat.lnk_source | basename == removal.id ~ '.conf'
   notify: restart apache
 
 - name: Persist disabled state

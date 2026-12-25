@@ -12,40 +12,6 @@
     state: absent
   notify: restart apache
 
-- name: Inspect the legacy default-site link
-  stat:
-    path: "{{ apache_site_enabled_location }}/000.conf"
-    follow: false
-  register: _apache_old_default
-
-- name: Remove legacy default link to a declared website
-  file:
-    path: "{{ apache_site_enabled_location }}/000.conf"
-    state: absent
-  when:
-    - _apache_old_default.stat.islnk | default(false)
-    - _apache_old_default.stat.lnk_source | basename in (_apache_plan | map(attribute='id') | map('regex_replace', '$', '.conf') | list)
-  notify: restart apache
-
-- name: Disable old per-site HTTP virtual hosts
-  file:
-    path: "{{ apache_site_enabled_location }}/{{ item.id }}.conf"
-    state: absent
-  loop: "{{ _apache_plan }}"
-  loop_control:
-    label: "{{ item.id }}"
-  notify: restart apache
-  no_log: true
-
-- name: Remove old per-site HTTP configuration
-  file:
-    path: "{{ apache_site_available_location }}/{{ item.id }}.conf"
-    state: absent
-  loop: "{{ _apache_plan }}"
-  loop_control:
-    label: "{{ item.id }}"
-  no_log: true
-
 - name: Enable global HTTP redirect
   file:
     src: "{{ apache_site_available_location }}/000-http-redirect.conf"
