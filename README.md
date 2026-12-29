@@ -146,7 +146,7 @@ UserDir is managed once per server, independently of `apache_vhosts`. The role o
 
 ```yaml
 apache_userdir:
-  enabled: true
+  enabled: false
   directory: public_html
   options: "MultiViews Indexes SymLinksIfOwnerMatch IncludesNoExec"
   allow_override: "FileInfo AuthConfig Limit Indexes"
@@ -154,12 +154,13 @@ apache_userdir:
   disabled_users: [root]
 ```
 
-Every key is optional; supply only overrides, for example in group_vars or host_vars. To disable the module, set `apache_userdir: {enabled: false}`. Do not list `userdir` in `apache_mods_enabled` or `apache_mods_disabled`, or declare it inside an individual site. The role always excludes root, even when `disabled_users` is replaced. The defaults preserve Debian's conventional method restrictions (`Require method GET POST OPTIONS`), symlink ownership checks and .htaccess policy. The generated Directory section grants no broader methods or filesystem permissions. Existing custom content in the packaged module configuration will be replaced; move supported settings to this mapping before running the role.
+Every key is optional; supply only overrides, for example in group_vars or host_vars. The module is disabled by default, but its standard configuration is still rendered. To enable it, set `apache_userdir: {enabled: true}`. Do not list `userdir` in `apache_mods_enabled` or `apache_mods_disabled`, or declare it inside an individual site. The role always excludes root, even when `disabled_users` is replaced. The defaults preserve Debian's conventional method restrictions (`Require method GET POST OPTIONS`), symlink ownership checks and .htaccess policy. The generated Directory section grants no broader methods or filesystem permissions. Existing custom content in the packaged module configuration will be replaced; move supported settings to this mapping before running the role.
 
 For directory browsing with symlinks of different ownership, for example:
 
 ```yaml
 apache_userdir:
+  enabled: true
   options: "Indexes FollowSymLinks"
   allow_override: "None"
   directory_index: disabled

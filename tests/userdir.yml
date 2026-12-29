@@ -53,10 +53,33 @@
     - name: Check safe defaults
       assert:
         that:
-          - _apache_userdir.enabled
+          - not _apache_userdir.enabled
           - _apache_userdir.directory == 'public_html'
           - "'SymLinksIfOwnerMatch' in _apache_userdir.options"
           - "'root' in _apache_userdir.disabled_users"
+
+    - name: Apply disabled-by-default UserDir configuration
+      include_role:
+        name: apache
+        tasks_from: userdir.yml
+
+    - name: Inspect standard configuration even when disabled
+      slurp:
+        src: "{{ apache_config_dir }}/mods-available/userdir.conf"
+      register: default_userdir_file
+
+    - name: Inspect default module state
+      stat:
+        path: "{{ apache_config_dir }}/enabled"
+      register: default_userdir_enabled
+
+    - name: Verify UserDir remains disabled with standard configuration
+      assert:
+        that:
+          - not default_userdir_enabled.stat.exists
+          - "'UserDir public_html' in (default_userdir_file.content | b64decode)"
+          - "'UserDir disabled root' in (default_userdir_file.content | b64decode)"
+          - "'Require method GET POST OPTIONS' in (default_userdir_file.content | b64decode)"
 
     - name: Normalize explicit UserDir configuration
       include_role:
@@ -64,6 +87,7 @@
         tasks_from: prepare-userdir.yml
       vars:
         apache_userdir:
+          enabled: true
           directory: web/public
           options: "Indexes FollowSymLinks"
           allow_override: "None"
@@ -122,12 +146,10 @@
           - userdir_before.stat.checksum == userdir_after.stat.checksum
           - userdir_before.stat.mtime == userdir_after.stat.mtime
 
-    - name: Disable UserDir using only the enabled setting
+    - name: Restore default disabled UserDir settings
       include_role:
         name: apache
         tasks_from: prepare-userdir.yml
-      vars:
-        apache_userdir: {enabled: false}
 
     - name: Disable the module
       include_role:
