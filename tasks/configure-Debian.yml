@@ -34,6 +34,9 @@
   loop: "{{ apache_mods_disabled | unique }}"
   notify: restart apache
 
+- name: Configure UserDir once per host
+  import_tasks: userdir.yml
+
 - name: Create required directories
   file:
     path: "{{ item.path }}"

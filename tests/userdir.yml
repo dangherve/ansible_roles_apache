@@ -1,0 +1,187 @@
+---
+# Run by multihost.sh with isolated handlers and simulated Apache commands.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    apache_config_dir: "{{ test_root }}/userdir"
+    fixture_bin: "{{ apache_config_dir }}/bin"
+  environment:
+    PATH: "{{ fixture_bin }}:{{ lookup('env', 'PATH') }}"
+    USERDIR_TEST_ROOT: "{{ apache_config_dir }}"
+  tasks:
+    - name: Create isolated module configuration and command paths
+      file:
+        path: "{{ item }}"
+        state: directory
+      loop:
+        - "{{ apache_config_dir }}/mods-available"
+        - "{{ fixture_bin }}"
+
+    - name: Simulate Apache module management commands
+      copy:
+        dest: "{{ fixture_bin }}/{{ item.name }}"
+        mode: '0755'
+        content: "{{ item.script }}"
+      loop:
+        - name: apache2ctl
+          script: |
+            #!/bin/sh
+            [ "$1" = "-M" ] || exit 1
+            if [ -f "$USERDIR_TEST_ROOT/enabled" ]; then
+              echo ' userdir_module (shared)'
+            fi
+        - name: a2enmod
+          script: |
+            #!/bin/sh
+            [ "$1" = "userdir" ] || exit 1
+            touch "$USERDIR_TEST_ROOT/enabled"
+            echo enable >> "$USERDIR_TEST_ROOT/actions"
+        - name: a2dismod
+          script: |
+            #!/bin/sh
+            [ "$1" = "userdir" ] || exit 1
+            rm -f "$USERDIR_TEST_ROOT/enabled"
+            echo disable >> "$USERDIR_TEST_ROOT/actions"
+
+    - name: Load default UserDir settings
+      include_role:
+        name: apache
+        tasks_from: prepare-userdir.yml
+        public: true
+
+    - name: Check safe defaults
+      assert:
+        that:
+          - _apache_userdir.enabled
+          - _apache_userdir.directory == 'public_html'
+          - "'SymLinksIfOwnerMatch' in _apache_userdir.options"
+          - "'root' in _apache_userdir.disabled_users"
+
+    - name: Normalize explicit UserDir configuration
+      include_role:
+        name: apache
+        tasks_from: prepare-userdir.yml
+      vars:
+        apache_userdir:
+          directory: web/public
+          options: "Indexes FollowSymLinks"
+          allow_override: "None"
+          directory_index: disabled
+          disabled_users: [serviceuser]
+
+    - name: Apply UserDir configuration
+      include_role:
+        name: apache
+        tasks_from: userdir.yml
+
+    - name: Inspect UserDir configuration
+      slurp:
+        src: "{{ apache_config_dir }}/mods-available/userdir.conf"
+      register: userdir_file
+
+    - name: Verify global mapping, method authorization and root exclusion
+      assert:
+        that:
+          - "'UserDir web/public' in conf"
+          - "'UserDir disabled root serviceuser' in conf"
+          - "'<Directory \"/home/*/web/public\">' in conf"
+          - "'Options Indexes FollowSymLinks' in conf"
+          - "'AllowOverride None' in conf"
+          - "'DirectoryIndex disabled' in conf"
+          - "'Require method GET POST OPTIONS' in conf"
+          - "'Require all granted' not in conf"
+          - "'VirtualHost' not in conf"
+      vars:
+        conf: "{{ userdir_file.content | b64decode }}"
+
+    - name: Record initial configuration metadata
+      stat:
+        path: "{{ apache_config_dir }}/mods-available/userdir.conf"
+      register: userdir_before
+
+    - name: Check module and configuration idempotence
+      include_role:
+        name: apache
+        tasks_from: userdir.yml
+
+    - name: Record configuration metadata after identical deployment
+      stat:
+        path: "{{ apache_config_dir }}/mods-available/userdir.conf"
+      register: userdir_after
+
+    - name: Read module activation actions
+      slurp:
+        src: "{{ apache_config_dir }}/actions"
+      register: userdir_actions
+
+    - name: Ensure enabled module was activated only once
+      assert:
+        that:
+          - (userdir_actions.content | b64decode).splitlines() == ['enable']
+          - userdir_before.stat.checksum == userdir_after.stat.checksum
+          - userdir_before.stat.mtime == userdir_after.stat.mtime
+
+    - name: Disable UserDir using only the enabled setting
+      include_role:
+        name: apache
+        tasks_from: prepare-userdir.yml
+      vars:
+        apache_userdir: {enabled: false}
+
+    - name: Disable the module
+      include_role:
+        name: apache
+        tasks_from: userdir.yml
+
+    - name: Reapply disabled UserDir configuration
+      include_role:
+        name: apache
+        tasks_from: userdir.yml
+
+    - name: Inspect module state and actions
+      stat:
+        path: "{{ apache_config_dir }}/enabled"
+      register: userdir_enabled
+
+    - name: Read final activation actions
+      slurp:
+        src: "{{ apache_config_dir }}/actions"
+      register: userdir_actions
+
+    - name: Confirm disabled module state is idempotent
+      assert:
+        that:
+          - not userdir_enabled.stat.exists
+          - (userdir_actions.content | b64decode).splitlines() == ['enable', 'disable']
+          - _apache_userdir.directory == 'public_html'
+
+    - name: Reject traversal outside home
+      block:
+        - name: Try invalid relative directory
+          include_role:
+            name: apache
+            tasks_from: prepare-userdir.yml
+          vars:
+            apache_userdir: {directory: '../'}
+        - fail:
+            msg: Unsafe UserDir directory was accepted.
+      rescue:
+        - assert:
+            that:
+              - "'Invalid UserDir settings' in ansible_failed_result.msg"
+
+    - name: Reject duplicate module management
+      block:
+        - name: Try configuring module through generic list
+          include_role:
+            name: apache
+            tasks_from: prepare-userdir.yml
+          vars:
+            apache_mods_enabled: [userdir]
+        - fail:
+            msg: Duplicate UserDir management was accepted.
+      rescue:
+        - assert:
+            that:
+              - "'Configure UserDir exclusively with apache_userdir' in ansible_failed_result.msg"

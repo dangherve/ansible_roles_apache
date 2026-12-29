@@ -142,22 +142,32 @@ The role warns when custom global or site parameters contain SSL proxy directive
 
 ## User directories (UserDir)
 
-The role enables `userdir`, `dir` and `autoindex` by default and leaves Debian's packaged `mods-enabled/userdir.conf` unchanged. By default, `/~username/` is mapped to the user's `public_html`; the normal document root's `options` and `indexes` settings do not control that separate filesystem directory. The packaged authorization rules and disabled users (including root) remain in effect unless a matching site or custom directive overrides them. In particular, if a site uses a document root inside a user’s public_html, its generated Directory section can also affect those files when accessed through UserDir.
-
-To explicitly configure directory browsing for a static virtual host without changing other sites or the packaged module, use:
+UserDir is managed once per server, independently of `apache_vhosts`. The role owns `mods-available/userdir.conf` and enables or disables the module according to `apache_userdir.enabled`. The server-wide defaults are:
 
 ```yaml
-- servername: personal
-  type: external
-  userdir:
-    options: "Indexes SymLinksIfOwnerMatch"
-    directory_index: disabled
-    allow_override: "None"
+apache_userdir:
+  enabled: true
+  directory: public_html
+  options: "MultiViews Indexes SymLinksIfOwnerMatch IncludesNoExec"
+  allow_override: "FileInfo AuthConfig Limit Indexes"
+  directory_index: "index.php index.html"
+  disabled_users: [root]
 ```
 
-Each key is optional. The role renders a virtual-host-specific `<Directory "/home/*/public_html">` section only if `userdir` is declared. Set `options: "Indexes FollowSymLinks"` if you deliberately want to allow links with differing ownership; this can expose any target readable by Apache, so retain `SymLinksIfOwnerMatch` whenever possible. `directory_index: disabled` skips index-file lookup and requests the directory listing (with `Indexes`). Otherwise, the inherited `DirectoryIndex` applies, including the role's default global `index.php index.html`. `allow_override: "None"` prevents local .htaccess files from changing these settings; omit it to preserve the packaged policy.
+Every key is optional; supply only overrides, for example in group_vars or host_vars. To disable the module, set `apache_userdir: {enabled: false}`. Do not list `userdir` in `apache_mods_enabled` or `apache_mods_disabled`, or declare it inside an individual site. The role always excludes root, even when `disabled_users` is replaced. The defaults preserve Debian's conventional method restrictions (`Require method GET POST OPTIONS`), symlink ownership checks and .htaccess policy. The generated Directory section grants no broader methods or filesystem permissions. Existing custom content in the packaged module configuration will be replaced; move supported settings to this mapping before running the role.
 
-These overrides do not add a public authorization grant or alter PHP handlers. If the site has an access policy, the role combines it with applicable filesystem authorization using `AuthMerging And` on opted-in static sites rather than replacing the directory's requirements. Without an explicit `userdir` declaration, existing behavior is unchanged. A catch-all proxy intercepts UserDir URLs and a `public_files` site has a separate browsing policy; the role rejects this override on proxy and public_files sites. Use a separate static site for UserDir instead.
+For directory browsing with symlinks of different ownership, for example:
+
+```yaml
+apache_userdir:
+  options: "Indexes FollowSymLinks"
+  allow_override: "None"
+  directory_index: disabled
+```
+
+Use `FollowSymLinks` only if deliberately allowing links to any readable target; `SymLinksIfOwnerMatch` is safer. `directory_index: disabled` requests automatic listing (with `Indexes`) rather than index-file lookup. The default instead serves index.php or index.html when present. `allow_override: "None"` prevents .htaccess from changing listing settings, but also disables any access rules defined in those files: review them before changing this setting. The role supports a relative subdirectory of the user's home (e.g. `web/public`); the generated filesystem authorization covers standard homes under `/home/*`. It neither creates directories nor changes permissions, and does not change PHP handlers. If changing the directory name, review existing PHP or other handler configuration tied to public_html.
+
+Global UserDir applies to ordinary static virtual hosts; the normal document root's `options` and `indexes` remain separate unless its filesystem path overlaps a user directory. On protected static sites, the role applies the existing site authorization to both regular URLs and UserDir URLs. Only the UserDir URL section uses `AuthMerging And`, combining the site policy with the applicable directory requirements; this avoids weakening filesystem authorization or changing ordinary URL authorization. Existing proxy routes are not excluded or rewritten. A catch-all proxy intercepts UserDir URLs, and proxy-containing sites retain their existing Location authorization. The `public_files` policy is specific to a site's document root/browse alias and does not restrict unrelated UserDir files; use a regular protected static site if UserDir must require authentication. Any custom Directory, Files or Location rules can still override defaults; review them separately.
 
 For troubleshooting on the target server:
 
@@ -369,4 +379,4 @@ done
 sh tests/multihost.sh
 ```
 
-These cover placement, virtual host rendering (including backend TLS policies and UserDir authorization and indexes), local application configuration, registry deletion safeguards, DNS transaction generation, archive extraction/idempotence, command conditions, mocked Docker argv, verified HTTP downloads, systemd restart decisions, and unit ownership cleanup planning. The multi-host test runs the actual prepare/deployment dispatchers and application configuration against two isolated local inventory hosts with different order and membership; it substitutes TLS/registry boundaries and checks the rendered vhost and actual Ansible include grouping. The same test script also verifies current HTTPS site disable and removal without legacy migration. A deployment on a test Apache/BIND host is still required for end-to-end TLS, access control, site lifecycle, Certbot, Docker, systemd and database validation.
+These cover placement, virtual host rendering (including backend TLS policies and UserDir authorization and indexes), local application configuration, registry deletion safeguards, DNS transaction generation, archive extraction/idempotence, command conditions, mocked Docker argv, verified HTTP downloads, systemd restart decisions, and unit ownership cleanup planning. The multi-host test runs the actual prepare/deployment dispatchers and application configuration against two isolated local inventory hosts with different order and membership; it substitutes TLS/registry boundaries and checks the rendered vhost and actual Ansible include grouping. The same test script also verifies current HTTPS site disable and removal without legacy migration, and exercises the global UserDir template and idempotent module enable/disable using simulated Apache commands. A deployment on a test Apache/BIND host is still required for end-to-end TLS, access control, site lifecycle, Certbot, Docker, systemd and database validation.

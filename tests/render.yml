@@ -201,30 +201,39 @@
       loop_control:
         label: "{{ item.item.settings }}"
 
-    - name: Render UserDir overrides on a protected static site
+    - name: Render protected virtual hosts with global UserDir enabled or disabled
       set_fact:
-        userdir_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
+        protected_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2', template_vars={'_apache_userdir': _apache_userdir_defaults | combine({'enabled': item.enabled})}) }}"
       vars:
         website: "{{ _apache_plan[0] }}"
-        site: "{{ website.site | combine({'indexes': false, 'userdir': {'options': 'Indexes FollowSymLinks', 'directory_index': 'disabled', 'allow_override': 'None'}}) }}"
-        _apache_proxies: []
+        site: "{{ website.site | combine({'indexes': false}) }}"
+        _apache_proxies: "{{ item.proxies }}"
         _apache_access:
           allowed_ips: [10.8.0.0/24]
+      loop:
+        - {enabled: true, proxies: []}
+        - {enabled: false, proxies: []}
+        - {enabled: true, proxies: [{path: '/', url: 'http://127.0.0.1:8001/', websocket: false}]}
+      register: protected_render
 
-    - name: Verify UserDir listing does not change DocumentRoot or bypass site access
+    - name: Verify global UserDir does not introduce per-site directory rules or bypass site access
       assert:
         that:
-          - "'        Options FollowSymLinks MultiViews' in userdir_conf.splitlines()"
-          - "'        Options Indexes FollowSymLinks' in userdir_block.splitlines()"
-          - "'        DirectoryIndex disabled' in userdir_block.splitlines()"
-          - "'        AllowOverride None' in userdir_block.splitlines()"
-          - "'Require ' not in userdir_block"
-          - "'AuthMerging And' in userdir_conf"
-          - "'Require ip 10.8.0.0/24' in userdir_conf"
-          - "'DirectoryIndex index.php index.html' in userdir_conf"
-      vars:
-        userdir_block: >-
-          {{ userdir_conf.split('<Directory "/home/*/public_html">')[1].split('</Directory>')[0] }}
+          - "'/home/*/public_html' not in item.ansible_facts.protected_conf"
+          - "'Require ip 10.8.0.0/24' in item.ansible_facts.protected_conf"
+          - "('AuthMerging And' in item.ansible_facts.protected_conf) == (item.item.enabled and not item.item.proxies)"
+          - "('<Location />' in item.ansible_facts.protected_conf) == (not item.item.enabled or item.item.proxies | length > 0)"
+          - "('Options FollowSymLinks MultiViews' in item.ansible_facts.protected_conf) == (not item.item.proxies)"
+          - "('ProxyPass \"/\"' in item.ansible_facts.protected_conf) == (item.item.proxies | length > 0)"
+      loop: "{{ protected_render.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Verify UserDir and ordinary URL authorization selectors do not overlap
+      assert:
+        that:
+          - "'<LocationMatch \"^/(?!~[^/]+(?:/|$))\">' in protected_render.results[0].ansible_facts.protected_conf"
+          - "'<LocationMatch \"^/~[^/]+(?:/|$)\">' in protected_render.results[0].ansible_facts.protected_conf"
 
     - name: Render explicit index settings without joining Apache directives
       set_fact:
@@ -400,16 +409,15 @@
           - {servername: camera-ca, servers: [ca], default: true, state: disabled}
           - {servername: remote, servers: [fr], default: true}
 
-    - name: Accept explicit UserDir and proxy TLS settings in the site plan
+    - name: Accept independent server UserDir and proxy TLS settings in the site plan
       include_role:
         name: apache
         tasks_from: prepare.yml
       vars:
+        apache_userdir:
+          directory_index: disabled
         apache_vhosts:
           - servername: personal
-            userdir:
-              options: "Indexes SymLinksIfOwnerMatch"
-              directory_index: disabled
           - servername: local-service
             type: proxy
             proxy:
@@ -422,7 +430,8 @@
     - name: Verify the UserDir and backend TLS options are kept on their own sites
       assert:
         that:
-          - _apache_plan[0].site.userdir.directory_index == 'disabled'
+          - _apache_userdir.directory_index == 'disabled'
+          - _apache_plan[0].site.userdir is not defined
           - _apache_plan[0].site.proxy_check_peer_name is not defined
           - not _apache_plan[1].site.proxy_check_peer_name
           - _apache_plan[1].site.userdir is not defined
@@ -444,11 +453,11 @@
         - name: Check the depth validation error
           assert:
             that:
-              - "'Invalid proxy TLS or UserDir settings for invalid-tls.' in ansible_failed_result.msg"
+              - "'Invalid proxy TLS settings for invalid-tls.' in ansible_failed_result.msg"
 
-    - name: Reject UserDir overrides on a root proxy
+    - name: Reject UserDir options in site declarations
       block:
-        - name: Try a proxy with UserDir options
+        - name: Try a site with UserDir options
           include_role:
             name: apache
             tasks_from: prepare.yml
@@ -463,7 +472,7 @@
           fail:
             msg: Conflicting UserDir site was accepted.
       rescue:
-        - name: Check the UserDir validation error
+        - name: Check the server-level UserDir validation error
           assert:
             that:
-              - "'Invalid proxy TLS or UserDir settings for invalid-userdir.' in ansible_failed_result.msg"
+              - "'Use apache_userdir at server level, not the userdir option on invalid-userdir.' in ansible_failed_result.msg"

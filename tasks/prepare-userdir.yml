@@ -1,0 +1,30 @@
+---
+- name: Validate UserDir mapping and module ownership
+  assert:
+    that:
+      - apache_userdir is mapping
+      - apache_userdir.keys() | difference(_apache_userdir_defaults.keys()) | length == 0
+      - "'userdir' not in apache_mods_enabled"
+      - "'userdir' not in apache_mods_disabled"
+    fail_msg: Configure UserDir exclusively with apache_userdir, not apache_mods_enabled or apache_mods_disabled.
+
+- name: Apply UserDir defaults to the host configuration
+  set_fact:
+    _apache_userdir: "{{ _apache_userdir_defaults | combine(apache_userdir) }}"
+
+- name: Validate UserDir settings
+  assert:
+    that:
+      - _apache_userdir.enabled is boolean
+      - _apache_userdir.directory is string
+      - _apache_userdir.directory not in ['enabled', 'disabled']
+      - _apache_userdir.directory is match('^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*\Z')
+      - _apache_userdir.options is string and _apache_userdir.options is match('^[^\r\n]+\Z')
+      - _apache_userdir.allow_override is string and _apache_userdir.allow_override is match('^[^\r\n]+\Z')
+      - _apache_userdir.directory_index is string and _apache_userdir.directory_index is match('^[^\r\n]+\Z')
+      - _apache_userdir.disabled_users is sequence and _apache_userdir.disabled_users is not string and _apache_userdir.disabled_users is not mapping
+      - _apache_userdir.disabled_users | reject('string') | list | length == 0
+      - _apache_userdir.disabled_users | reject('match', '^[A-Za-z0-9_][A-Za-z0-9_.-]*[$]?\Z') | list | length == 0
+      - not _apache_userdir.enabled or 'dir' not in apache_mods_disabled
+      - not _apache_userdir.enabled or 'authz_core' not in apache_mods_disabled
+    fail_msg: Invalid UserDir settings. Use a relative directory below the user's home, single-line Apache directives, and a list of Unix user names.

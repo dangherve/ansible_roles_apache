@@ -1,0 +1,12 @@
+# Managed by Ansible
+<IfModule mod_userdir.c>
+    UserDir {{ _apache_userdir.directory }}
+    UserDir disabled {{ (['root'] + _apache_userdir.disabled_users) | unique(case_sensitive=true) | join(' ') }}
+
+    <Directory "/home/*/{{ _apache_userdir.directory }}">
+        Options {{ _apache_userdir.options }}
+        AllowOverride {{ _apache_userdir.allow_override }}
+        DirectoryIndex {{ _apache_userdir.directory_index }}
+        Require method GET POST OPTIONS
+    </Directory>
+</IfModule>

@@ -86,21 +86,19 @@
     fail_msg: A root proxy, database or authentication definition is incomplete.
   when: _apache_site_state == 'present' and _apache_site_selected
 
-- name: Validate backend TLS and UserDir options
+- name: Check UserDir is configured only at server level
+  assert:
+    that:
+      - site.userdir is not defined
+    fail_msg: "Use apache_userdir at server level, not the userdir option on {{ _apache_site_id }}."
+  when: _apache_site_state == 'present' and _apache_site_selected
+
+- name: Validate backend TLS options
   assert:
     that:
       - site.proxy_verify_depth is not defined or (site.proxy_verify_depth is integer and site.proxy_verify_depth >= 0)
       - site.proxy_check_peer_name is not defined or site.proxy_check_peer_name is boolean
-      - site.userdir is not defined or site.userdir is mapping
-      - site.userdir is not defined or (_apache_site_proxies | length == 0 and site.type | default('external') not in ['proxy', 'dockerGit'])
-      - site.userdir is not defined or not ((site.access | default({})).public_files | default(false) | bool)
-      - site.userdir is not defined or 'userdir' not in apache_mods_disabled
-      - site.userdir is not defined or site.userdir.options is not defined or (site.userdir.options is string and site.userdir.options is match('^[^\r\n]+$'))
-      - site.userdir is not defined or site.userdir.directory_index is not defined or (site.userdir.directory_index is string and site.userdir.directory_index is match('^[^\r\n]+$'))
-      - site.userdir is not defined or site.userdir.allow_override is not defined or (site.userdir.allow_override is string and site.userdir.allow_override is match('^[^\r\n]+$'))
-    fail_msg: >-
-      Invalid proxy TLS or UserDir settings for {{ _apache_site_id }}.
-      Use boolean TLS flags, a nonnegative integer depth, and UserDir overrides only on a static site without public_files or proxy routes.
+    fail_msg: "Invalid proxy TLS settings for {{ _apache_site_id }}. Use boolean TLS flags and a nonnegative integer depth."
   when: _apache_site_state == 'present' and _apache_site_selected
 
 - name: Warn about custom proxy TLS directives

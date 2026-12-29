@@ -38,7 +38,6 @@ apache_packages_state: present
 apache_mods_enabled:
   - rewrite
   - ssl
-  - userdir
   - proxy
   - proxy_ajp
   - proxy_http
@@ -57,6 +56,17 @@ apache_mods_enabled:
   - autoindex
   - dir
 apache_mods_disabled: []
+
+# Server-wide UserDir settings, independent of apache_vhosts and module lists.
+# Override only the keys you need. All effective defaults are listed below.
+apache_userdir: {}
+_apache_userdir_defaults:
+  enabled: true
+  directory: public_html
+  options: "MultiViews Indexes SymLinksIfOwnerMatch IncludesNoExec"
+  allow_override: "FileInfo AuthConfig Limit Indexes"
+  directory_index: "index.php index.html"
+  disabled_users: [root]  # root is always excluded, even if this list is replaced
 
 apache_state: started
 apache_restart_state: restarted
@@ -110,12 +120,6 @@ apache_analyze_extra_parameters: false
 #     # proxy_verify_depth: 5
 #     # proxy_check_peer_name: true
 #     # proxy_ca_file: /etc/ssl/certs/ca-certificates.crt
-#   - servername: personal
-#     type: external
-#     userdir:                    # Optional, static sites only
-#       options: "Indexes SymLinksIfOwnerMatch"
-#       directory_index: disabled
-#       allow_override: "None"   # Optional; otherwise inherit packaged settings
 #   - servername: oldsite
 #     state: absent
 

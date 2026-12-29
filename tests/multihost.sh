@@ -68,3 +68,10 @@ cp "$role/tests/lifecycle.yml" "$fixture/lifecycle.yml"
 ANSIBLE_ROLES_PATH="$fixture/roles" ANSIBLE_NOCOLOR=1 \
     ansible-playbook -i localhost, -c local "$fixture/lifecycle.yml" \
     -e "test_root=$fixture"
+
+# Exercise dedicated UserDir configuration and module activation with mocked
+# Apache commands; the real module and template tasks run in isolation.
+cp "$role/tests/userdir.yml" "$fixture/userdir.yml"
+ANSIBLE_ROLES_PATH="$fixture/roles" ANSIBLE_NOCOLOR=1 \
+    ansible-playbook -i localhost, -c local "$fixture/userdir.yml" \
+    -e "test_root=$fixture"

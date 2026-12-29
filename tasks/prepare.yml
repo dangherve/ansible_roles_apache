@@ -16,6 +16,9 @@
       - apache_cleanup_roots | reject('match', '^/[^/].*') | list | length == 0
     fail_msg: Invalid Apache inventory or listener settings.
 
+- name: Validate and normalize server-wide UserDir settings
+  import_tasks: prepare-userdir.yml
+
 - name: Initialize local site plan
   set_fact:
     _apache_plan: []

@@ -1,0 +1,13 @@
+---
+- name: Configure global UserDir settings
+  template:
+    src: userdir.conf.j2
+    dest: "{{ apache_config_dir }}/mods-available/userdir.conf"
+    mode: '0644'
+  notify: restart apache
+
+- name: Set UserDir module state
+  apache2_module:
+    name: userdir
+    state: "{{ 'present' if _apache_userdir.enabled else 'absent' }}"
+  notify: restart apache

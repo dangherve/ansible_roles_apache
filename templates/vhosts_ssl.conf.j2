@@ -62,19 +62,6 @@
 {% endif %}
     </Directory>
 {% endif %}
-{% if site.userdir is defined %}
-    <Directory "/home/*/public_html">
-{% if site.userdir.options is defined %}
-        Options {{ site.userdir.options }}
-{% endif %}
-{% if site.userdir.directory_index is defined %}
-        DirectoryIndex {{ site.userdir.directory_index }}
-{% endif %}
-{% if site.userdir.allow_override is defined %}
-        AllowOverride {{ site.userdir.allow_override }}
-{% endif %}
-    </Directory>
-{% endif %}
 {% if _apache_access.public_files | default(false) | bool and _apache_access.browse_path is defined %}
     Alias "{{ _apache_access.browse_path.rstrip('/') }}" "{{ website.document_root }}"
     <LocationMatch "^{{ _apache_access.browse_path.rstrip('/') | regex_escape }}(?:/|$)">
@@ -83,12 +70,19 @@
 {{ access.authorized(_apache_access) }}
     </LocationMatch>
 {% elif not (_apache_access.public_files | default(false) | bool) and (_apache_access.users | default([]) or _apache_access.allowed_ips | default([])) %}
-    <Location />
-{% if site.userdir is defined %}
+{% if _apache_userdir.enabled and not _apache_proxies %}
+    <LocationMatch "^/(?!~[^/]+(?:/|$))">
+{{ access.authorized(_apache_access) }}
+    </LocationMatch>
+    <LocationMatch "^/~[^/]+(?:/|$)">
         AuthMerging And
-{% endif %}
+{{ access.authorized(_apache_access) }}
+    </LocationMatch>
+{% else %}
+    <Location />
 {{ access.authorized(_apache_access) }}
     </Location>
+{% endif %}
 {% endif %}
 {% if site.cors is defined %}
     Header set Access-Control-Allow-Origin "{{ site.cors }}"

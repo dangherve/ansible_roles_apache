@@ -38,6 +38,9 @@
       configuration:
         - path: host.txt
           content: "{{ inventory_hostname }}"
+    apache_userdir:
+      enabled: "{{ inventory_hostname == 'ca' }}"
+      directory: "{{ 'public_html' if inventory_hostname == 'ca' else 'web' }}"
     apache_vhosts: "{{ ca_sites if inventory_hostname == 'ca' else fr_sites }}"
     ca_sites:
       - "{{ shared_vpn }}"
@@ -79,6 +82,8 @@
       assert:
         that:
           - _apache_ordered_ids == expected_order
+          - _apache_userdir.enabled == (inventory_hostname == 'ca')
+          - _apache_userdir.directory == ('public_html' if inventory_hostname == 'ca' else 'web')
           - _apache_plan_by_id.photo.certificate == 'photo-' ~ inventory_hostname ~ '.example.test'
           - _apache_plan_by_id.photo.site.configuration[0].lines[0].value == inventory_hostname
           - _apache_plan_by_id.codenamesplus.site.configuration is not defined
