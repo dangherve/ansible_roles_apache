@@ -19,12 +19,15 @@
     SSLProxyEngine On
 {% if site.proxy_verify_tls | default(true) | bool %}
     SSLProxyVerify require
-    SSLProxyCheckPeerName on
+    SSLProxyVerifyDepth {{ site.proxy_verify_depth | default(5) }}
+    SSLProxyCheckPeerName {{ 'on' if site.proxy_check_peer_name | default(true) | bool else 'off' }}
+    SSLProxyCheckPeerCN {{ 'on' if site.proxy_check_peer_name | default(true) | bool else 'off' }}
     SSLProxyCheckPeerExpire on
     SSLProxyCACertificateFile "{{ site.proxy_ca_file | default('/etc/ssl/certs/ca-certificates.crt') }}"
 {% else %}
     SSLProxyVerify none
     SSLProxyCheckPeerName off
+    SSLProxyCheckPeerCN off
     SSLProxyCheckPeerExpire off
 {% endif %}
 {% endif %}
@@ -59,6 +62,19 @@
 {% endif %}
     </Directory>
 {% endif %}
+{% if site.userdir is defined %}
+    <Directory "/home/*/public_html">
+{% if site.userdir.options is defined %}
+        Options {{ site.userdir.options }}
+{% endif %}
+{% if site.userdir.directory_index is defined %}
+        DirectoryIndex {{ site.userdir.directory_index }}
+{% endif %}
+{% if site.userdir.allow_override is defined %}
+        AllowOverride {{ site.userdir.allow_override }}
+{% endif %}
+    </Directory>
+{% endif %}
 {% if _apache_access.public_files | default(false) | bool and _apache_access.browse_path is defined %}
     Alias "{{ _apache_access.browse_path.rstrip('/') }}" "{{ website.document_root }}"
     <LocationMatch "^{{ _apache_access.browse_path.rstrip('/') | regex_escape }}(?:/|$)">
@@ -68,6 +84,9 @@
     </LocationMatch>
 {% elif not (_apache_access.public_files | default(false) | bool) and (_apache_access.users | default([]) or _apache_access.allowed_ips | default([])) %}
     <Location />
+{% if site.userdir is defined %}
+        AuthMerging And
+{% endif %}
 {{ access.authorized(_apache_access) }}
     </Location>
 {% endif %}

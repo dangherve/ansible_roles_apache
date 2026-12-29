@@ -165,8 +165,67 @@
           - "'Options None' in browse_conf"
           - "'Options +Indexes' in browse_conf"
           - "'SSLProxyVerify require' in proxy_conf"
+          - "'SSLProxyVerifyDepth 5' in proxy_conf"
+          - "'SSLProxyCheckPeerName on' in proxy_conf"
+          - "'SSLProxyCheckPeerCN on' in proxy_conf"
+          - "'SSLProxyCheckPeerExpire on' in proxy_conf"
+          - "'SSLProxy' not in legacy_proxy_conf"
+          - "'/home/*/public_html' not in static_conf"
           - "'upgrade=websocket' in proxy_conf"
           - "proxy_conf.index('ProxyPass \"/api/v1/ws\"') < proxy_conf.index('ProxyPass \"/\"')"
+    - name: Render separate backend TLS policies
+      set_fact:
+        tls_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
+      vars:
+        website: "{{ _apache_plan[1] }}"
+        site: "{{ website.site | combine(item.settings) }}"
+        _apache_access: {}
+        _apache_proxies:
+          - {path: '/', url: 'https://127.0.0.1:8001/', websocket: true}
+      loop:
+        - settings: {proxy_check_peer_name: false, proxy_verify_depth: 3, proxy_ca_file: /etc/ssl/local-ca.pem}
+          required: ['SSLProxyVerify require', 'SSLProxyVerifyDepth 3', 'SSLProxyCheckPeerName off', 'SSLProxyCheckPeerCN off', 'SSLProxyCheckPeerExpire on', 'SSLProxyCACertificateFile "/etc/ssl/local-ca.pem"']
+          forbidden: ['SSLProxyVerify none', 'SSLProxyCheckPeerName on']
+        - settings: {proxy_verify_tls: false}
+          required: ['SSLProxyVerify none', 'SSLProxyCheckPeerName off', 'SSLProxyCheckPeerCN off', 'SSLProxyCheckPeerExpire off']
+          forbidden: ['SSLProxyVerify require', 'SSLProxyCACertificateFile', 'SSLProxyCheckPeerName on']
+      register: tls_render
+
+    - name: Check each TLS policy is explicit and does not leak across sites
+      assert:
+        that:
+          - item.item.required | reject('in', item.ansible_facts.tls_conf) | list | length == 0
+          - item.item.forbidden | select('in', item.ansible_facts.tls_conf) | list | length == 0
+          - "'SSLEngine on' in item.ansible_facts.tls_conf"
+      loop: "{{ tls_render.results }}"
+      loop_control:
+        label: "{{ item.item.settings }}"
+
+    - name: Render UserDir overrides on a protected static site
+      set_fact:
+        userdir_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
+      vars:
+        website: "{{ _apache_plan[0] }}"
+        site: "{{ website.site | combine({'indexes': false, 'userdir': {'options': 'Indexes FollowSymLinks', 'directory_index': 'disabled', 'allow_override': 'None'}}) }}"
+        _apache_proxies: []
+        _apache_access:
+          allowed_ips: [10.8.0.0/24]
+
+    - name: Verify UserDir listing does not change DocumentRoot or bypass site access
+      assert:
+        that:
+          - "'        Options FollowSymLinks MultiViews' in userdir_conf.splitlines()"
+          - "'        Options Indexes FollowSymLinks' in userdir_block.splitlines()"
+          - "'        DirectoryIndex disabled' in userdir_block.splitlines()"
+          - "'        AllowOverride None' in userdir_block.splitlines()"
+          - "'Require ' not in userdir_block"
+          - "'AuthMerging And' in userdir_conf"
+          - "'Require ip 10.8.0.0/24' in userdir_conf"
+          - "'DirectoryIndex index.php index.html' in userdir_conf"
+      vars:
+        userdir_block: >-
+          {{ userdir_conf.split('<Directory "/home/*/public_html">')[1].split('</Directory>')[0] }}
+
     - name: Render explicit index settings without joining Apache directives
       set_fact:
         index_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
@@ -340,3 +399,71 @@
           - {servername: camera, servers: [ca, fr], default: true}
           - {servername: camera-ca, servers: [ca], default: true, state: disabled}
           - {servername: remote, servers: [fr], default: true}
+
+    - name: Accept explicit UserDir and proxy TLS settings in the site plan
+      include_role:
+        name: apache
+        tasks_from: prepare.yml
+      vars:
+        apache_vhosts:
+          - servername: personal
+            userdir:
+              options: "Indexes SymLinksIfOwnerMatch"
+              directory_index: disabled
+          - servername: local-service
+            type: proxy
+            proxy:
+              - {path: '/', url: 'https://127.0.0.1:8001/'}
+            proxy_verify_depth: 5
+            proxy_check_peer_name: false
+            extra_parameters: |
+              SSLProxyVerifyDepth 5
+
+    - name: Verify the UserDir and backend TLS options are kept on their own sites
+      assert:
+        that:
+          - _apache_plan[0].site.userdir.directory_index == 'disabled'
+          - _apache_plan[0].site.proxy_check_peer_name is not defined
+          - not _apache_plan[1].site.proxy_check_peer_name
+          - _apache_plan[1].site.userdir is not defined
+
+    - name: Reject invalid proxy verification depth
+      block:
+        - name: Try negative TLS verification depth
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - servername: invalid-tls
+                proxy_verify_depth: -1
+        - name: Fail if negative depth was accepted
+          fail:
+            msg: Negative depth was accepted.
+      rescue:
+        - name: Check the depth validation error
+          assert:
+            that:
+              - "'Invalid proxy TLS or UserDir settings for invalid-tls.' in ansible_failed_result.msg"
+
+    - name: Reject UserDir overrides on a root proxy
+      block:
+        - name: Try a proxy with UserDir options
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - servername: invalid-userdir
+                proxy:
+                  - {path: '/', url: 'http://127.0.0.1:8001/'}
+                userdir:
+                  options: Indexes
+        - name: Fail if the conflicting UserDir site was accepted
+          fail:
+            msg: Conflicting UserDir site was accepted.
+      rescue:
+        - name: Check the UserDir validation error
+          assert:
+            that:
+              - "'Invalid proxy TLS or UserDir settings for invalid-userdir.' in ansible_failed_result.msg"

@@ -104,7 +104,73 @@ proxy:
     websocket: true
 ```
 
-This explicit WebSocket path is an example for PhotoPrism compatibility, not an application-specific rule. Validate your actual backend path and protocol. HTTPS/WSS backends verify the remote certificate by default; set `proxy_ca_file` for your trusted private CA or explicitly set `proxy_verify_tls: false` for a backend you cannot validate. This disables peer authentication only on the proxy connection, not the public HTTPS connection. `proxy_preserve_host: true` forwards the incoming Host header.
+This explicit WebSocket path is an example for PhotoPrism compatibility, not an application-specific rule. Validate your actual backend path and protocol. HTTPS/WSS backends verify the remote certificate by default. The policy applies to all TLS backends of one virtual host, including explicit routes and the generated root route. HTTP/WS-only sites do not receive SSL proxy directives. `proxy_preserve_host: true` forwards the incoming Host header; it is not a substitute for verifying the backend hostname.
+
+| Site option | Default | Purpose |
+|---|---|---|
+| `proxy_verify_tls` | `true` | Validate certificate chain and expiry. Set false only for explicitly trusted/unverifiable backends. |
+| `proxy_verify_depth` | `5` | Maximum certificate chain verification depth. Apache's own default of 1 can reject valid chains with intermediates. |
+| `proxy_check_peer_name` | `true` | Verify certificate identity against the backend URL hostname. Can be disabled independently of chain verification. |
+| `proxy_ca_file` | `/etc/ssl/certs/ca-certificates.crt` | Trusted CA bundle on the managed host. |
+
+For a local HTTPS backend with a CA-signed certificate issued for a hostname instead of 127.0.0.1 (for example, Woodpecker):
+
+```yaml
+proxy:
+  - path: /
+    url: https://127.0.0.1:8001/
+    websocket: true
+proxy_verify_tls: true
+proxy_check_peer_name: false
+# proxy_verify_depth: 5  # default
+```
+
+Prefer the certificate's actual DNS name resolving to the local backend, so hostname verification can stay enabled. Disabling it still checks the chain and expiry but no longer authenticates the backend identity. The role explicitly aligns both Apache peer-name directives so an inherited legacy CN setting cannot silently conflict.
+
+For a deliberately trusted loopback service with a self-signed certificate (for example, Syncthing):
+
+```yaml
+proxy:
+  - path: /
+    url: https://127.0.0.1:8384/
+proxy_verify_tls: false
+```
+
+This disables chain, name and expiry checks on the backend connection only, not public HTTPS. Prefer a trusted local CA configured with `proxy_ca_file` where possible, or plain HTTP on a strictly loopback-only listener if the backend supports it. Do not disable verification for a remote/untrusted backend.
+
+The role warns when custom global or site parameters contain SSL proxy directives. Remove redundant directives from `apache_global_vhost_settings` and `extra_parameters` to avoid overriding the generated policy; the latter is rendered after it. Apache 2.4.30+ also allows SSL proxy settings in backend URL-matching `<Proxy>` sections, which may override virtual-host settings. Per-route TLS options are deliberately not generated: overlapping backend URL patterns and shared proxy workers can make them ambiguous. Use separate virtual hosts for different trust policies; advanced custom configurations remain possible via `extra_parameters`, at the operator's responsibility.
+
+## User directories (UserDir)
+
+The role enables `userdir`, `dir` and `autoindex` by default and leaves Debian's packaged `mods-enabled/userdir.conf` unchanged. By default, `/~username/` is mapped to the user's `public_html`; the normal document root's `options` and `indexes` settings do not control that separate filesystem directory. The packaged authorization rules and disabled users (including root) remain in effect unless a matching site or custom directive overrides them. In particular, if a site uses a document root inside a user’s public_html, its generated Directory section can also affect those files when accessed through UserDir.
+
+To explicitly configure directory browsing for a static virtual host without changing other sites or the packaged module, use:
+
+```yaml
+- servername: personal
+  type: external
+  userdir:
+    options: "Indexes SymLinksIfOwnerMatch"
+    directory_index: disabled
+    allow_override: "None"
+```
+
+Each key is optional. The role renders a virtual-host-specific `<Directory "/home/*/public_html">` section only if `userdir` is declared. Set `options: "Indexes FollowSymLinks"` if you deliberately want to allow links with differing ownership; this can expose any target readable by Apache, so retain `SymLinksIfOwnerMatch` whenever possible. `directory_index: disabled` skips index-file lookup and requests the directory listing (with `Indexes`). Otherwise, the inherited `DirectoryIndex` applies, including the role's default global `index.php index.html`. `allow_override: "None"` prevents local .htaccess files from changing these settings; omit it to preserve the packaged policy.
+
+These overrides do not add a public authorization grant or alter PHP handlers. If the site has an access policy, the role combines it with applicable filesystem authorization using `AuthMerging And` on opted-in static sites rather than replacing the directory's requirements. Without an explicit `userdir` declaration, existing behavior is unchanged. A catch-all proxy intercepts UserDir URLs and a `public_files` site has a separate browsing policy; the role rejects this override on proxy and public_files sites. Use a separate static site for UserDir instead.
+
+For troubleshooting on the target server:
+
+```sh
+apache2ctl -M | grep -E 'userdir|autoindex|dir_module'
+apache2ctl -S
+grep -RiEn 'UserDir|DirectoryIndex|Options|Require|AuthMerging|ProxyPass|SetHandler' /etc/apache2/mods-enabled /etc/apache2/conf-enabled /etc/apache2/sites-enabled
+namei -l /home/USERNAME/public_html
+sudo -u www-data test -x /home/USERNAME/public_html
+sudo -u www-data test -r /home/USERNAME/public_html
+```
+
+Test the correct HTTPS virtual host and the URL `/~USERNAME/` (including the trailing slash). Apache needs traverse permission on every ancestor and read permission on the files and directory to list them, including any symlink target. Check ACLs as well as Unix modes. A successful `apache2ctl configtest` only confirms syntax; inspect the site's error log for authorization, symlink and index lookup failures. Matching Directory/Files/Location or .htaccess directives outside the role can still affect access; do not work around them with a broad public grant or recursive permission changes.
 
 ## Generic application configuration
 
@@ -303,4 +369,4 @@ done
 sh tests/multihost.sh
 ```
 
-These cover placement, virtual host rendering, local application configuration, registry deletion safeguards, DNS transaction generation, archive extraction/idempotence, command conditions, mocked Docker argv, verified HTTP downloads, systemd restart decisions, and unit ownership cleanup planning. The multi-host test runs the actual prepare/deployment dispatchers and application configuration against two isolated local inventory hosts with different order and membership; it substitutes TLS/registry boundaries and checks the rendered vhost and actual Ansible include grouping. The same test script also verifies current HTTPS site disable and removal without legacy migration. A deployment on a test Apache/BIND host is still required for end-to-end TLS, access control, site lifecycle, Certbot, Docker, systemd and database validation.
+These cover placement, virtual host rendering (including backend TLS policies and UserDir authorization and indexes), local application configuration, registry deletion safeguards, DNS transaction generation, archive extraction/idempotence, command conditions, mocked Docker argv, verified HTTP downloads, systemd restart decisions, and unit ownership cleanup planning. The multi-host test runs the actual prepare/deployment dispatchers and application configuration against two isolated local inventory hosts with different order and membership; it substitutes TLS/registry boundaries and checks the rendered vhost and actual Ansible include grouping. The same test script also verifies current HTTPS site disable and removal without legacy migration. A deployment on a test Apache/BIND host is still required for end-to-end TLS, access control, site lifecycle, Certbot, Docker, systemd and database validation.

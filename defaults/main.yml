@@ -55,6 +55,7 @@ apache_mods_enabled:
   - authz_user
   - authz_core
   - autoindex
+  - dir
 apache_mods_disabled: []
 
 apache_state: started
@@ -104,6 +105,17 @@ apache_analyze_extra_parameters: false
 #       users:
 #         - login: admin
 #           password: '{{ vault_apache_password }}'
+#     # HTTPS backend policy (defaults shown; independent of public TLS):
+#     # proxy_verify_tls: true
+#     # proxy_verify_depth: 5
+#     # proxy_check_peer_name: true
+#     # proxy_ca_file: /etc/ssl/certs/ca-certificates.crt
+#   - servername: personal
+#     type: external
+#     userdir:                    # Optional, static sites only
+#       options: "Indexes SymLinksIfOwnerMatch"
+#       directory_index: disabled
+#       allow_override: "None"   # Optional; otherwise inherit packaged settings
 #   - servername: oldsite
 #     state: absent
 
