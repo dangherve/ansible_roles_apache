@@ -48,9 +48,9 @@ import sys
 from pathlib import Path
 
 log = Path(sys.argv[1]).read_text()
-for task_file, expected in [('prepare-site.yml', 5), ('site.yml', 4)]:
+for task_file, expected in [('prepare-site.yml', 5), ('site.yml', 4), ('configuration-path.yml', 6)]:
     groups = re.findall(r'included: .*?/' + re.escape(task_file) + r' for ([^\n]+)', log)
-    shared = sum(set(group.split(', ')) == {'ca', 'fr'} for group in groups)
+    shared = sum(set(group.split(' => ', 1)[0].split(', ')) == {'ca', 'fr'} for group in groups)
     assert shared == expected, (task_file, groups, shared, expected)
 print('Verified shared preparation and deployment includes on both hosts.')
 PY

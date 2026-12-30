@@ -91,7 +91,8 @@ apache_analyze_extra_parameters: false
 #     subDirectory: /public
 #     subZone: .services
 #     configuration:
-#       - path: settings.ini
+#       # path accepts one literal string or a nonempty list for every method.
+#       - path: [settings.ini, settings.worker.ini]
 #         lines:
 #           - regexp: '^timezone='
 #             value: 'timezone=UTC'

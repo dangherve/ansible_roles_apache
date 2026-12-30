@@ -26,7 +26,7 @@
           vars:
             website: {install_dir: "{{ fixture.path }}"}
             configuration:
-              path: generated
+              path: [generated, "{{ fixture.path }}/second"]
               source: original
               remote_src: true
               mode: '0600'
@@ -37,7 +37,7 @@
           vars:
             website: {install_dir: "{{ fixture.path }}"}
             configuration:
-              path: generated
+              path: [generated, "{{ fixture.path }}/second"]
               replace:
                 - {regexp: '%%LOGIN%%', value: 'monitor'}
                 - {regexp: '%%PASS%%', value: 'a\b&/c'}
@@ -48,7 +48,7 @@
           vars:
             website: {install_dir: "{{ fixture.path }}"}
             configuration:
-              path: generated
+              path: [generated, "{{ fixture.path }}/second"]
               lines:
                 - {regexp: '^timezone=', value: 'timezone=America/Toronto'}
         - name: Insert configuration block
@@ -58,7 +58,7 @@
           vars:
             website: {install_dir: "{{ fixture.path }}"}
             configuration:
-              path: generated
+              path: [generated, "{{ fixture.path }}/second"]
               blocks:
                 - marker: '# {mark} MANAGED'
                   value: 'enabled=true'
@@ -69,7 +69,7 @@
           vars:
             website: {install_dir: "{{ fixture.path }}"}
             configuration:
-              path: generated.json
+              path: [generated.json, second.json]
               content: '{{ {"enabled": true} | to_json }}'
         - name: Create template on local controller
           copy:
@@ -82,13 +82,14 @@
           vars:
             website: {install_dir: "{{ fixture.path }}"}
             configuration:
-              path: templated
+              path: [templated, second-template]
               template: "{{ fixture.path }}/test.j2"
               variables:
                 name: monitor
         - name: Read generated file
           slurp:
-            src: "{{ fixture.path }}/generated"
+            src: "{{ fixture.path }}/{{ item }}"
+          loop: [generated, second]
           register: generated
         - name: Read original file
           slurp:
@@ -96,17 +97,92 @@
           register: original
         - name: Read templated file
           slurp:
-            src: "{{ fixture.path }}/templated"
+            src: "{{ fixture.path }}/{{ item }}"
+          loop: [templated, second-template]
           register: templated
+        - name: Read generated JSON files
+          slurp:
+            src: "{{ fixture.path }}/{{ item }}"
+          loop: [generated.json, second.json]
+          register: json_files
         - name: Validate output and unchanged upstream file
           assert:
             that:
-              - "'login=monitor' in generated.content | b64decode"
-              - "'password=a\\b&/c' in generated.content | b64decode"
-              - "'timezone=America/Toronto' in generated.content | b64decode"
-              - "'enabled=true' in generated.content | b64decode"
+              - "'login=monitor' in item.content | b64decode"
+              - "'password=a\\b&/c' in item.content | b64decode"
+              - "'timezone=America/Toronto' in item.content | b64decode"
+              - "'enabled=true' in item.content | b64decode"
               - "'%%LOGIN%%' in original.content | b64decode"
-              - templated.content | b64decode == 'name=monitor'
+          loop: "{{ generated.results }}"
+        - name: Verify both templates and generated JSON files
+          assert:
+            that:
+              - templated.results | map(attribute='content') | map('b64decode') | unique | list == ['name=monitor']
+              - "json_files.results | map(attribute='content') | map('b64decode') | map('from_json') | list == [{'enabled': true}, {'enabled': true}]"
+        - name: Reset change flag for repeated configuration
+          set_fact:
+            _apache_configuration_changed: false
+        - name: Repeat already applied replacement
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: [generated, second]
+              replace:
+                - {regexp: '%%LOGIN%%', value: monitor}
+        - name: Verify unchanged destinations
+          assert:
+            that: not _apache_configuration_changed
+        - name: Change only the first destination
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: generated
+              lines:
+                - {regexp: '^timezone=', value: 'timezone=UTC'}
+        - name: Reset change flag
+          set_fact:
+            _apache_configuration_changed: false
+        - name: Restore both destinations to the same value
+          include_role:
+            name: apache
+            tasks_from: configuration.yml
+          vars:
+            website: {install_dir: "{{ fixture.path }}"}
+            configuration:
+              path: [generated, second]
+              lines:
+                - {regexp: '^timezone=', value: 'timezone=America/Toronto'}
+        - name: Verify change at first destination was retained
+          assert:
+            that: _apache_configuration_changed
+        - name: Reject invalid paths before writing any destination
+          include_tasks: invalid-configuration.yml
+          loop:
+            - []
+            - ''
+            - '   '
+            - 42
+            - null
+            - {file: invalid}
+            - [must-not-exist, 42]
+            - [must-not-exist, '']
+            - [must-not-exist, '*.php']
+            - [must-not-exist, ['nested']]
+          loop_control:
+            loop_var: invalid_path
+        - name: Check that validation prevented any writes
+          stat:
+            path: "{{ fixture.path }}/must-not-exist"
+          register: invalid_destination
+        - name: Verify no partial configuration was applied
+          assert:
+            that: not invalid_destination.stat.exists
       always:
         - name: Delete test fixture
           file:

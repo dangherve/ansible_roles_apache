@@ -32,7 +32,7 @@
           vars:
             website: {id: monitor, install_dir: "{{ fixture.path }}"}
             configuration:
-              path: dest
+              path: [dest, "{{ fixture.path }}/second-dest"]
               archive:
                 source: app.tar
                 remote_src: true
@@ -53,7 +53,7 @@
           vars:
             website: {id: monitor, install_dir: "{{ fixture.path }}"}
             configuration:
-              path: dest
+              path: [dest, "{{ fixture.path }}/second-dest"]
               archive:
                 source: app.tar
                 remote_src: true
@@ -108,7 +108,7 @@
           vars: &download_vars
             website: {id: monitor, install_dir: "{{ fixture.path }}"}
             configuration:
-              path: bin/collector
+              path: [bin/collector, bin/second-collector]
               url: "http://127.0.0.1:{{ fixture_http.port }}/source/collector"
               checksum: "sha256:{{ fixture_checksums.results[0].stat.checksum }}"
               mode: '0755'
@@ -140,7 +140,7 @@
             website: {id: monitor, install_dir: "{{ fixture.path }}"}
             apache_registry_directory: "{{ fixture.path }}/registry"
             configuration:
-              path: url-archive
+              path: [url-archive, second-url-archive]
               archive:
                 url: "http://127.0.0.1:{{ fixture_http.port }}/app.tar"
                 checksum: "sha256:{{ fixture_checksums.results[1].stat.checksum }}"
@@ -148,12 +148,14 @@
 
         - name: Read extracted URL archive content
           slurp:
-            src: "{{ fixture.path }}/url-archive/collector"
+            src: "{{ fixture.path }}/{{ item }}"
+          loop: [dest/collector, second-dest/collector, bin/collector, bin/second-collector, url-archive/collector, second-url-archive/collector]
           register: extracted
 
         - name: Verify URL archive content
           assert:
-            that: extracted.content | b64decode == 'binary v1\n'
+            that: item.content | b64decode == 'binary v1\n'
+          loop: "{{ extracted.results }}"
 
         - name: Initialize command stage fixture
           set_fact:

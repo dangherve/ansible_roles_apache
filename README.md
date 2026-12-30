@@ -187,7 +187,7 @@ Test the correct HTTPS virtual host and the URL `/~USERNAME/` (including the tra
 
 Deployment types remain `git`, `dockerGit`, `directory`, `link`, `proxy` and `external` (default). Git uses `git_force: true` by default and applies configuration after updating. For non-Git applications use an external configuration file when supported. For Git applications, use a generated or copied file outside tracked files when possible. You can use relative paths within the installation directory or absolute paths. Run Docker Compose after configuration.
 
-Each entry in `configuration` has a `path` and exactly one of these methods, plus optional `owner`, `group`, `mode`, `sensitive` (defaults true), and `create` for line/block editing. The role suppresses diffs and never creates configuration backups containing credentials. Order is preserved. The caller is responsible for escaping values for the application format (e.g. PHP string literals); replacement values are literal text and regexes identify what to replace.
+Each entry in `configuration` has a `path` (one string or a nonempty list of strings) and exactly one of these methods, plus optional `owner`, `group`, `mode`, `sensitive` (defaults true), and `create` for line/block editing. The role suppresses diffs and never creates configuration backups containing credentials. All eight methods support both path forms: `replace`, `lines`, `blocks`, `template`, `content`, `source`, `url` and `archive`. Paths are validated before deployment, must be nonempty literal paths, and cannot contain wildcard characters (`*`, `?`, `[`, `]`) or control characters. Each entry is applied in list order, and each destination receives the same operation in the declared path order. Relative and absolute paths can be mixed. A change at any destination contributes to the existing configuration change condition. The caller is responsible for escaping values for the application format (e.g. PHP string literals); replacement values are literal text and regexes identify what to replace.
 
 ```yaml
 configuration:
@@ -204,7 +204,7 @@ configuration:
       - regexp: '%%PASS%%'
         value: "{{ database_password }}"
     sensitive: true
-  - path: settings.ini
+  - path: [settings.ini, settings.worker.ini]
     lines:
       - regexp: '^timezone='
         value: 'timezone=America/Toronto'

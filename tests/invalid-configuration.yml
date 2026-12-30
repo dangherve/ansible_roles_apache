@@ -1,0 +1,19 @@
+---
+- name: Verify invalid configuration is rejected
+  block:
+    - name: Attempt invalid configuration
+      include_role:
+        name: apache
+        tasks_from: configuration.yml
+      vars:
+        website: {install_dir: "{{ fixture.path }}"}
+        configuration:
+          path: "{{ invalid_path }}"
+          content: must-not-be-written
+    - name: Reject unexpected validation success
+      fail:
+        msg: Invalid path was accepted.
+  rescue:
+    - name: Verify rejection came from path validation
+      assert:
+        that: ansible_failed_task.name is search('Check application configuration method')

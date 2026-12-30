@@ -4,12 +4,17 @@
     that:
       - configuration is mapping
       - configuration.path is defined
-      - configuration.path is string
-      - configuration.path | length > 0
+      - configuration.path is string or (configuration.path is sequence and configuration.path is not mapping)
+      - configuration_paths | length > 0
+      - configuration_paths | reject('string') | list | length == 0
+      - configuration_paths | map('trim') | select('equalto', '') | list | length == 0
+      - configuration_paths | select('search', '[*?\[\]\x00-\x1f\x7f]') | list | length == 0
       - "(['replace', 'lines', 'blocks', 'template', 'content', 'source', 'url', 'archive'] | intersect(configuration.keys() | list) | length) == 1"
       - configuration.url is not defined or (configuration.url is match('^https?://') and configuration.checksum | default('') is match('^sha256:([A-Fa-f0-9]{64}|https?://[^ ]+)$'))
       - configuration.archive is not defined or configuration.archive is mapping
       - configuration.archive is not defined or ((['url', 'source'] | intersect(configuration.archive.keys() | list) | length) == 1)
       - configuration.archive is not defined or configuration.archive.url is not defined or (configuration.archive.url is match('^https?://') and configuration.archive.checksum | default('') is match('^sha256:([A-Fa-f0-9]{64}|https?://[^ ]+)$'))
-    fail_msg: Specify path and exactly one configuration method; URL downloads require a SHA-256 checksum.
+    fail_msg: Specify path as a nonempty string or list of nonempty literal paths and exactly one configuration method; URL downloads require a SHA-256 checksum.
+  vars:
+    configuration_paths: "{{ [configuration.path] if configuration.path is string else configuration.path }}"
   no_log: true
