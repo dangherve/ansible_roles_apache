@@ -8,7 +8,6 @@
       - site.subZone | default('') is match('^(\.[A-Za-z0-9][A-Za-z0-9-]*)*$')
       - site.state | default('present') in ['present', 'disabled', 'absent']
       - site.servers is not defined or (site.servers is sequence and site.servers is not string and site.servers | length > 0 and site.servers | unique | length == site.servers | length and site.servers | reject('string') | list | length == 0)
-      - site.noReplication is not defined
       - site.servername != '000-http-redirect'
       - (site.servername ~ (site.subZone | default(''))) is not match('^000-')
       - site.servername != '000-default'
@@ -17,16 +16,25 @@
       - site.state | default('present') != 'present' or site.type | default('external') not in ['git', 'dockerGit'] or (site.project_repository is defined and site.repository_version is defined)
       - site.state | default('present') != 'present' or site.type | default('external') != 'link' or site.directory is defined
       - site.state | default('present') != 'present' or site.configuration is not defined or (site.configuration is sequence and site.configuration is not string and site.configuration is not mapping)
-      - site.state | default('present') != 'present' or site.specific is not defined
-      - site.state | default('present') != 'present' or site.files is not defined
       - site.state | default('present') != 'present' or site.proxy is not defined or (site.proxy is sequence and site.proxy is not string and site.proxy is not mapping)
       - site.state | default('present') != 'present' or site.access is not defined or site.access is mapping
+      - site.state | default('present') != 'present' or site.indexes is not defined or site.indexes is boolean
+      - unsupported_site_keys | length == 0
     fail_msg: >-
       Invalid site definition for {{ site.servername | default('<unnamed>') }}{{ site.subZone | default('') }}.
       Use servers for placement and configuration for application files; see README.md.
-      {% if site.state | default('present') == 'present' and site.files is defined %}
-      The obsolete files option must be replaced with configuration.
+      {% if unsupported_site_keys %}
+      Unsupported site options: {{ unsupported_site_keys | sort | join(', ') }}.
       {% endif %}
+  vars:
+    supported_site_keys: [
+      servername, subZone, subDirectory, domain, zone, main, mainWebServer, servers, state, type, default,
+      directory, document_root, packages, project_repository, repository_version, git_force, docker_pull,
+      proxy, proxy_preserve_host, proxy_verify_tls, proxy_verify_depth, proxy_check_peer_name, proxy_ca_file,
+      dns_manage, db, dbLogin, dbPass, loginHost, sql, configuration, commands, services,
+      access, options, indexes, allow_override, cors, log_level, extra_parameters, cleanup_data, cleanup_database
+    ]
+    unsupported_site_keys: "{{ site.keys() | difference(supported_site_keys) }}"
 
 - name: Normalize site placement
   set_fact:
@@ -72,25 +80,19 @@
   loop: "{{ site.proxy | default([]) }}"
   loop_control:
     loop_var: proxy
-    label: "{{ proxy.path | default(proxy.name | default('/')) }}"
+    label: "{{ proxy.path | default('/') }}"
   vars:
-    proxy_path: "{{ proxy.path | default(proxy.name | default('/') | regex_replace('^(?!/)', '/')) }}"
+    proxy_path: "{{ proxy.path | default('/') }}"
   when: _apache_site_state == 'present' and _apache_site_selected
 
 - name: Check required deployment, proxy and database parameters
   assert:
     that:
-      - site.type | default('external') not in ['proxy', 'dockerGit'] or ('/' in (_apache_site_proxies | map(attribute='path') | list)) or (site.ip is defined and site.port is defined)
+      - _apache_site_proxies | map(attribute='path') | unique | length == _apache_site_proxies | length
+      - site.type | default('external') not in ['proxy', 'dockerGit'] or ('/' in (_apache_site_proxies | map(attribute='path') | list))
       - site.db is not defined or (site.dbLogin is defined and site.dbPass is defined and mysql_root_password is defined)
       - site.access is not defined or site.access.users is not defined or (site.access.users is sequence and site.access.users is not string and site.access.users is not mapping)
-    fail_msg: A root proxy, database or authentication definition is incomplete.
-  when: _apache_site_state == 'present' and _apache_site_selected
-
-- name: Check UserDir is configured only at server level
-  assert:
-    that:
-      - site.userdir is not defined
-    fail_msg: "Use apache_userdir at server level, not the userdir option on {{ _apache_site_id }}."
+    fail_msg: "Invalid proxy, database or authentication definition for {{ _apache_site_id }}. Proxy and dockerGit sites require an explicit root route; route paths must be unique."
   when: _apache_site_state == 'present' and _apache_site_selected
 
 - name: Validate backend TLS options
@@ -112,12 +114,14 @@
 - name: Prevent invalid or empty site passwords
   assert:
     that:
+      - user is mapping
       - user.login is defined
       - user.login is match('^[^:\r\n]+$')
-      - user.password is defined or user.pass is defined
-      - user.password | default(user.pass | default('')) | string | length > 0
+      - user.keys() | difference(['login', 'password']) | length == 0
+      - user.password is defined
+      - user.password | string | length > 0
     fail_msg: Each Apache authentication user must have a nonempty login and password.
-  loop: "{{ (site.access | default({'users': site.auth | default([])})).users | default([]) }}"
+  loop: "{{ (site.access | default({})).users | default([]) }}"
   loop_control:
     loop_var: user
     label: "{{ user.login | default('invalid user') }}"

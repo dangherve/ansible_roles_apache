@@ -38,16 +38,15 @@
         proxy:
           - path: /
             url: http://127.0.0.1:8001/
-          - name: chipieCam
-            ip: 10.8.3.7
-          - name: /existing
-            ip: 10.8.3.8
-          - name: nested/
-            ip: 10.8.3.9
-          - name: /already/
-            ip: 10.8.3.10
-          - name: ignored
-            path: /explicit
+          - path: /chipieCam
+            url: http://10.8.3.7:80
+          - path: /existing
+            url: http://10.8.3.8:80
+          - path: /nested/
+            url: http://10.8.3.9:80/
+          - path: /already/
+            url: http://10.8.3.10:80/
+          - path: /explicit
             url: http://127.0.0.1:8002
       - servername: external
         servers: [fr]
@@ -79,7 +78,7 @@
           - _apache_plan[0].document_root == '/srv/monitor/public'
           - _apache_plan[1].certificate == 'ci.example.com'
           - _apache_plan[1].certificate_domains == ['ci.example.com']
-    - name: Verify legacy proxy normalization and explicit path precedence
+    - name: Verify explicit proxy route normalization
       assert:
         that:
           - _apache_plan[1].proxies == expected
@@ -91,21 +90,21 @@
           - {path: '/nested/', url: 'http://10.8.3.9:80/', websocket: false}
           - {path: '/already/', url: 'http://10.8.3.10:80/', websocket: false}
           - {path: '/explicit', url: 'http://127.0.0.1:8002', websocket: false}
-    - name: Render legacy and explicit routes from the site plan
+    - name: Render explicit routes from the site plan
       set_fact:
-        legacy_proxy_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
+        http_proxy_conf: "{{ lookup('template', '../templates/vhosts_ssl.conf.j2') }}"
       vars:
         website: "{{ _apache_plan[1] }}"
         site: "{{ website.site }}"
         _apache_access: {}
         _apache_proxies: "{{ website.proxies }}"
-    - name: Check legacy routes are rendered with matching slash conventions
+    - name: Check explicit routes are rendered with matching slash conventions
       assert:
         that:
-          - '"ProxyPass \"/chipieCam\" \"http://10.8.3.7:80\"" in legacy_proxy_conf'
-          - '"ProxyPassReverse \"/chipieCam\" \"http://10.8.3.7:80\"" in legacy_proxy_conf'
-          - '"ProxyPass \"/nested/\" \"http://10.8.3.9:80/\"" in legacy_proxy_conf'
-          - '"ProxyPass \"/explicit\" \"http://127.0.0.1:8002\"" in legacy_proxy_conf'
+          - '"ProxyPass \"/chipieCam\" \"http://10.8.3.7:80\"" in http_proxy_conf'
+          - '"ProxyPassReverse \"/chipieCam\" \"http://10.8.3.7:80\"" in http_proxy_conf'
+          - '"ProxyPass \"/nested/\" \"http://10.8.3.9:80/\"" in http_proxy_conf'
+          - '"ProxyPass \"/explicit\" \"http://127.0.0.1:8002\"" in http_proxy_conf'
     - name: Render redirects without touching server files
       set_fact:
         redirect: "{{ lookup('template', '../templates/http-redirect.conf.j2') }}"
@@ -169,7 +168,7 @@
           - "'SSLProxyCheckPeerName on' in proxy_conf"
           - "'SSLProxyCheckPeerCN on' in proxy_conf"
           - "'SSLProxyCheckPeerExpire on' in proxy_conf"
-          - "'SSLProxy' not in legacy_proxy_conf"
+          - "'SSLProxy' not in http_proxy_conf"
           - "'/home/*/public_html' not in static_conf"
           - "'upgrade=websocket' in proxy_conf"
           - "proxy_conf.index('ProxyPass \"/api/v1/ws\"') < proxy_conf.index('ProxyPass \"/\"')"
@@ -243,7 +242,7 @@
         site: "{{ website.site | combine({'indexes': item}) }}"
         _apache_proxies: []
         _apache_access: {}
-      loop: [true, false, 'Indexes', 'no']
+      loop: [true, false]
       register: index_render
 
     - name: Verify Options and AllowOverride occupy separate lines
@@ -252,7 +251,7 @@
           - line in item.ansible_facts.index_conf.splitlines()
           - "'        AllowOverride None' in item.ansible_facts.index_conf.splitlines()"
       vars:
-        line: "        Options FollowSymLinks MultiViews{{ ' Indexes' if item.item | string | lower in ['true', 'yes', 'indexes'] else '' }}"
+        line: "        Options FollowSymLinks MultiViews{{ ' Indexes' if item.item else '' }}"
       loop: "{{ index_render.results }}"
       loop_control:
         label: "{{ item.item }}"
@@ -284,8 +283,7 @@
               - servername: invalid
                 proxy:
                   - path: missing-slash
-                    name: /valid-legacy-name
-                    ip: 10.8.3.7
+                    url: http://10.8.3.7:80
         - name: Fail if invalid explicit path was accepted
           fail:
             msg: Invalid explicit path was accepted.
@@ -293,7 +291,7 @@
         - name: Verify explicit path validation rejected the route
           assert:
             that:
-              - ansible_failed_result.msg == 'Each proxy route needs a valid path and URL or legacy IP.'
+              - ansible_failed_result.msg == 'Each proxy route needs a valid path and URL with matching trailing slashes (except root); only path, url and websocket are supported.'
 
     - name: Identify the site using an obsolete files option
       block:
@@ -314,7 +312,7 @@
           assert:
             that:
               - "'Invalid site definition for invalid-files.admin.' in ansible_failed_result.msg"
-              - "'The obsolete files option must be replaced with configuration.' in ansible_failed_result.msg"
+              - "'Unsupported site options: files.' in ansible_failed_result.msg"
 
     - name: Identify an unnamed site
       block:
@@ -421,7 +419,11 @@
           - servername: local-service
             type: proxy
             proxy:
-              - {path: '/', url: 'https://127.0.0.1:8001/'}
+              - {url: 'https://127.0.0.1:8001/'}
+            dns_manage: false
+            access:
+              users:
+                - {login: operator, password: test-only}
             proxy_verify_depth: 5
             proxy_check_peer_name: false
             extra_parameters: |
@@ -434,6 +436,9 @@
           - _apache_plan[0].site.userdir is not defined
           - _apache_plan[0].site.proxy_check_peer_name is not defined
           - not _apache_plan[1].site.proxy_check_peer_name
+          - not _apache_plan[1].site.dns_manage
+          - _apache_plan[1].proxies[0].path == '/'
+          - _apache_plan[1].site.access.users[0].login == 'operator'
           - _apache_plan[1].site.userdir is not defined
 
     - name: Reject invalid proxy verification depth
@@ -475,4 +480,84 @@
         - name: Check the server-level UserDir validation error
           assert:
             that:
-              - "'Use apache_userdir at server level, not the userdir option on invalid-userdir.' in ansible_failed_result.msg"
+              - "'Unsupported site options: userdir.' in ansible_failed_result.msg"
+
+
+    - name: Reject removed site options before deployment
+      block:
+        - name: Try an inventory with deprecated fields
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - servername: unsupported
+                auth: [{login: operator, pass: test-only}]
+                noReplication: true
+                webroot: true
+                ip: 127.0.0.1
+                port: 8384
+                httpsNotSupported: true
+        - fail:
+            msg: Unsupported site options were accepted.
+      rescue:
+        - assert:
+            that:
+              - "'Unsupported site options: auth, httpsNotSupported, ip, noReplication, port, webroot.' in ansible_failed_result.msg"
+              - "'test-only' not in ansible_failed_result.msg"
+
+    - name: Reject removed proxy fields
+      block:
+        - name: Try a proxy route with deprecated fields
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - servername: unsupported-proxy
+                proxy:
+                  - {name: camera, ip: 127.0.0.1, port: 8080, protocol: http}
+        - fail:
+            msg: Unsupported proxy fields were accepted.
+      rescue:
+        - assert:
+            that:
+              - "'only path, url and websocket are supported' in ansible_failed_result.msg"
+
+    - name: Reject proxy sites without a root route
+      block:
+        - name: Try a proxy with only a specific path
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - servername: missing-root
+                type: proxy
+                proxy:
+                  - {path: /api/, url: 'http://127.0.0.1:8080/'}
+        - fail:
+            msg: Rootless proxy site was accepted.
+      rescue:
+        - assert:
+            that:
+              - "'require an explicit root route' in ansible_failed_result.msg"
+
+    - name: Reject old authentication password alias
+      block:
+        - name: Try authentication with an unsupported password field
+          include_role:
+            name: apache
+            tasks_from: prepare.yml
+          vars:
+            apache_vhosts:
+              - servername: invalid-auth
+                access:
+                  users:
+                    - {login: operator, pass: test-only}
+        - fail:
+            msg: Unsupported password field was accepted.
+      rescue:
+        - assert:
+            that:
+              - "'Prevent invalid or empty site passwords' in ansible_failed_task.name"

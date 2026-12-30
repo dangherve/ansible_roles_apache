@@ -3,19 +3,18 @@
   assert:
     that:
       - proxy is mapping
-      - proxy_path is match('^/[^\s"]*$')
-      - proxy.url is defined or proxy.ip is defined
-      - proxy.url is not defined or proxy.url is match('^(https?|wss?)://[^\s"]+$')
-    fail_msg: Each proxy route needs a valid path and URL or legacy IP.
+      - proxy.keys() | difference(['path', 'url', 'websocket']) | length == 0
+      - proxy_path is string and proxy_path is match('^/[^\s"]*\Z')
+      - proxy.url is defined and proxy.url is string and proxy.url is match('^(https?|wss?)://[^\s"]+\Z')
+      - proxy_path == '/' or (proxy_path.endswith('/') == proxy.url.endswith('/'))
+    fail_msg: "Each proxy route needs a valid path and URL with matching trailing slashes (except root); only path, url and websocket are supported."
 
 - name: Record normalized proxy route
   set_fact:
     _apache_site_proxies: "{{ _apache_site_proxies + [route] }}"
   vars:
-    # Only legacy name-based routes receive automatic slash matching for generated URLs.
-    backend_suffix: "{{ '' if proxy.path is not defined and not proxy_path.endswith('/') else '/' }}"
     route:
       path: "{{ proxy_path }}"
-      url: "{{ proxy.url | default((proxy.protocol | default('http')) ~ '://' ~ (proxy.ip | default('')) ~ ':' ~ (proxy.port | default(80)) ~ backend_suffix) }}"
+      url: "{{ proxy.url }}"
       websocket: "{{ proxy.websocket | default(false) | bool }}"
   no_log: true

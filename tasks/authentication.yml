@@ -15,7 +15,7 @@
   htpasswd:
     path: "{{ apache_config_dir }}/htpasswd/{{ website.id }}"
     name: "{{ item.login }}"
-    password: "{{ item.password | default(item.pass | default('')) }}"
+    password: "{{ item.password }}"
     owner: root
     group: www-data
     mode: '0640'

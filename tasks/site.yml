@@ -11,7 +11,7 @@
     _apache_configuration_changed: false
     _apache_site_database_created: false
     _apache_proxies: "{{ website.proxies }}"
-    _apache_access: "{{ site.access | default({'users': site.auth | default([])}) }}"
+    _apache_access: "{{ site.access | default({}) }}"
   no_log: true
 
 - name: Calculate DNS records for this host
@@ -19,7 +19,7 @@
     _apache_records: "{{ (_apache_records + ([website.host_name] if website.replicated else []) + ([website.global_name] if _apache_host == website.primary else [])) | unique | list }}"
   when:
     - not (site.main | default(false) | bool)
-    - site.dns_manage | default(site.webroot is not defined) | bool
+    - site.dns_manage | default(true) | bool
     - DnsHost | default([]) | length > 0
 
 - name: Reconcile site's DNS records
@@ -103,28 +103,9 @@
   vars:
     command_stage: after_services
 
-- name: Add legacy root proxy if no explicit root route exists
-  set_fact:
-    _apache_proxies: "{{ _apache_proxies + [{'path': '/', 'url': ('http' if site.httpsNotSupported | default(false) | bool else 'https') ~ '://' ~ site.ip ~ ':' ~ (site.port | string) ~ '/', 'websocket': site.websocket | default(true) | bool}] }}"
-  when:
-    - site.type | default('external') in ['proxy', 'dockerGit']
-    - "'/' not in (_apache_proxies | map(attribute='path') | list)"
-
-- name: Validate proxy paths and destinations
-  assert:
-    that:
-      - proxy.path is match('^/[^\s"]*$')
-      - proxy.url is match('^(https?|wss?)://[^\s"]+$')
-      - proxy.path == '/' or (proxy.path.endswith('/') == proxy.url.endswith('/'))
-    fail_msg: Invalid proxy URI or inconsistent trailing slashes.
-  loop: "{{ _apache_proxies }}"
-  loop_control:
-    loop_var: proxy
-
 - name: Validate site routing and access configuration
   assert:
     that:
-      - _apache_proxies | map(attribute='path') | unique | length == _apache_proxies | length
       - _apache_access.mode | default('any') in ['any', 'all']
       - not (_apache_access.public_files | default(false) | bool) or (_apache_proxies | length == 0 and (_apache_access.users | default([]) | length > 0 or _apache_access.allowed_ips | default([]) | length > 0))
       - _apache_access.browse_path is not defined or (_apache_access.public_files | default(false) | bool and _apache_access.browse_path is match('^/[A-Za-z0-9_-]+/$'))

@@ -49,7 +49,7 @@ apache_vhosts:
       allowed_ips: [10.8.0.0/24, 10.9.0.0/24]
       users:
         - login: admin
-          password: "{{ vault_apache_password }}"
+          password: "{{ apache_password }}"
 
   - servername: files
     mainWebServer: fr
@@ -61,7 +61,7 @@ apache_vhosts:
       allowed_ips: [10.8.0.0/24]
       users:
         - login: owner
-          password: "{{ vault_files_password }}"
+          password: "{{ files_password }}"
       # Optional: use a protected /browse/ path instead of challenging
       # directory requests at their original URL.
       # browse_path: /browse/
@@ -69,7 +69,7 @@ apache_vhosts:
 
 ## Site placement and names
 
-Without `servers`, all hosts executing the role receive the site. The values in `servers` and `mainWebServer` refer to `hostname` (or `inventory_hostname` if no hostname variable is defined). A single server implicitly becomes the primary, and the site uses only its global hostname. Multiple servers use both the global alias and per-host names, with the global CNAME pointing at the primary. If no primary is declared for a replicated site, only per-host CNAMEs and certificates are managed. A host excluded by the explicit list has its website disabled, not automatically destroyed. The old `noReplication` option is no longer accepted; explicitly use `servers: [primary]` for a single-host site.
+Without `servers`, all hosts executing the role receive the site. The values in `servers` and `mainWebServer` refer to `hostname` (or `inventory_hostname` if no hostname variable is defined). A single server implicitly becomes the primary, and the site uses only its global hostname. Multiple servers use both the global alias and per-host names, with the global CNAME pointing at the primary. If no primary is declared for a replicated site, only per-host CNAMEs and certificates are managed. A host excluded by the explicit list has its website disabled, not automatically destroyed.
 
 Sites are prepared and deployed in a common, case-sensitive alphabetical order of site identifiers (servername plus subZone) across the current play batch. Each host resolves its own declaration and normalized plan; hosts without that site or excluded by placement skip deployment. Use Ansible's default `linear` strategy and multiple forks to process the same site concurrently across hosts. With `serial`, synchronization is per batch; the `free` strategy cannot guarantee a common order. Do not rely on the relative order of site declarations for cross-site dependencies. Nested operations such as DNS updates retain their existing placement and safety controls.
 
@@ -79,7 +79,7 @@ Sites are prepared and deployed in a common, case-sensitive alphabetical order o
 | Single-server `ci` | `ci.example.com` |
 | `main: true` | Domain apex and host-specific name; DNS for these infrastructure names is managed outside this role |
 
-The DNS zone may be provided per site with `zone`; `site.domain` overrides the global domain if necessary. DNS reconciliation queries each configured authoritative host directly and uses the existing key file via `nsupdate` stdin. Changes to a primary CNAME use a delete and add in one transaction, only when the target or TTL differs. Avoid updating a secondary DNS server that does not permit dynamic updates. Set `dns_manage: false` (or preserve the legacy `webroot` flag) for externally managed records. DNS propagation may take time before issuing a certificate.
+The DNS zone may be provided per site with `zone`; `site.domain` overrides the global domain if necessary. DNS reconciliation queries each configured authoritative host directly and uses the existing key file via `nsupdate` stdin. Changes to a primary CNAME use a delete and add in one transaction, only when the target or TTL differs. Avoid updating a secondary DNS server that does not permit dynamic updates. Set `dns_manage: false` for externally managed records. DNS propagation may take time before issuing a certificate.
 
 ## HTTPS and renewal
 
@@ -87,13 +87,13 @@ One HTTP virtual host redirects configured hostnames to HTTPS (including a nonst
 
 Certbot creates certificates using `certonly --webroot` and a single domain-list calculation. It requests certificates only when missing, expired or when requested SANs differ. The secondary still accepts the global alias in Apache, but HTTP-01 cannot provide a valid certificate for that alias unless the public challenge reaches that server. DNS failover alone does not provide seamless HTTPS; DNS-01 is recommended for independently obtaining global-domain certificates on both machines. DNS-01 has not been implemented in this role.
 
-Existing certificate lineages must already use a compatible renewal method. One-time migration from Apache or standalone authentication is handled outside this role (see the migration section). The former `apache_certbot_migrate_existing` variable is no longer used.
+Existing certificate lineages must already use a compatible webroot renewal method. Certificate migration is handled outside this role.
 
 The packaged `certbot.timer` is enabled by default, and its successful-renewal deploy hook validates and gracefully reloads Apache. Set `apache_certbot_renewal: false` to disable the timer or use `apache_certbot_renewal_schedule` with a systemd OnCalendar expression. Ordinary Ansible changes use `apache_restart_state` (default `restarted`). Apache configuration is checked before service changes; an invalid newly rendered site restores the previous managed file and symbolic links where possible.
 
 ## Reverse proxy
 
-Use a `proxy` list on any site. A route consists of `path` (default `/`), `url` and optional `websocket: true`. Specific paths are rendered before the root route. Existing `name`, `protocol`, `ip`, `port` mappings remain accepted. Legacy names such as `chipieCam` are normalized to `/chipieCam` (existing leading and trailing slashes are preserved); generated legacy backend URLs use the same trailing-slash convention. An explicit `path` takes precedence over `name` and must start with `/`. Explicit URLs are not rewritten. Existing `type: proxy` or `type: dockerGit` with top-level `ip` and `port` still creates a root route if none is defined; `httpsNotSupported: true` selects HTTP instead of the legacy HTTPS default. Explicit URLs are preferred.
+Use a `proxy` list on any site. Each route specifies a complete `url`, a `path` (default `/`), and optionally `websocket: true` (default false). Supported URL schemes are HTTP, HTTPS, WS and WSS. Specific paths are rendered before the root route. Paths must start with `/`, be unique, and use the same trailing-slash convention as the backend URL (except the root route). URLs are not rewritten. Both `type: proxy` and `type: dockerGit` require an explicit root route.
 
 ```yaml
 proxy:
@@ -104,7 +104,7 @@ proxy:
     websocket: true
 ```
 
-This explicit WebSocket path is an example for PhotoPrism compatibility, not an application-specific rule. Validate your actual backend path and protocol. HTTPS/WSS backends verify the remote certificate by default. The policy applies to all TLS backends of one virtual host, including explicit routes and the generated root route. HTTP/WS-only sites do not receive SSL proxy directives. `proxy_preserve_host: true` forwards the incoming Host header; it is not a substitute for verifying the backend hostname.
+This explicit WebSocket path is an example for PhotoPrism compatibility, not an application-specific rule. Validate your actual backend path and protocol. HTTPS/WSS backends verify the remote certificate by default. The policy applies to all TLS backends of one virtual host, including the root route. HTTP/WS-only sites do not receive SSL proxy directives. `proxy_preserve_host: true` forwards the incoming Host header; it is not a substitute for verifying the backend hostname.
 
 | Site option | Default | Purpose |
 |---|---|---|
@@ -339,9 +339,9 @@ Removing a unit from an active site's service list stops/disables and deletes th
 
 ## Access and indexes
 
-Default directory options retain the previous HTTPS behavior: `Indexes FollowSymLinks MultiViews` and no overrides. Set global `apache_options` and `apache_allow_override`, or per-site `options`, `indexes`, and `allow_override`. Disabling Indexes alone does not make files private.
+Default directory options retain the previous HTTPS behavior: `Indexes FollowSymLinks MultiViews` and no overrides. Set global `apache_options` and `apache_allow_override`, or per-site `options`, boolean `indexes`, and `allow_override`. Disabling Indexes alone does not make files private.
 
-Use `access.allowed_ips` for trusted VPN/LAN addresses and `access.users` for Basic authentication. If both are defined, either satisfies the requirement by default; set `mode: all` to require both. Legacy `auth: [{login: ..., pass: ...}]` is still supported. When behind a trusted reverse proxy configure the real client address correctly before using IP rules.
+Use `access.allowed_ips` for trusted VPN/LAN addresses and `access.users` for Basic authentication. If both are defined, either satisfies the requirement by default; set `mode: all` to require both. Each user has a `login` and a `password`. When behind a trusted reverse proxy configure the real client address correctly before using IP rules.
 
 For static public file-sharing directories, `access.public_files: true` requires at least one authentication method. Direct file URLs are public; same-path directory browsing requires credentials or a trusted IP. With `browse_path: /browse/`, the public path has indexing disabled and the protected alias enables indexing. Only put intended public files in this document root; guessing file URLs is possible. Keep secrets, repositories, private files and executable application scripts out of it. Public file-sharing ignores general directory options to prevent index and content-negotiation bypasses. Test both access modes on your Apache version before exposing a production directory.
 
@@ -353,20 +353,11 @@ Default `state: present` deploys and enables the site. `state: disabled` removes
 
 **Automatic destructive cleanup is opt-in.** Set `apache_purge_unmanaged_sites: true` only when the full authoritative website list is provided on each host. The role keeps nonsecret resource records under `apache_registry_directory`. An absent website with no record only removes known Apache configuration, not unidentifiable data. First run with purge disabled to build the registry for existing sites. Existing data is not assumed to belong to this role; if appropriate, explicitly adopt it with `cleanup_data: true` or `cleanup_database: true` on a present site. A path may be removed only below a configured `apache_cleanup_roots` entry (default `apache_dest_dir`); add a specific root for owned installations elsewhere. A symbolic link is removed without touching its target. Shared or unsafe paths and databases referenced by another local record or inventory site are preserved. Ensure a database is not shared with external applications before adopting it; dropping a database on a replicated MariaDB server can propagate the deletion. Do not enable purge with partial inventory or an empty website list unless removal of all recorded sites is intentional.
 
-## Migration from the older role
+## Updating existing inventory
 
-Normal deployment and removal no longer inspect or delete old per-site HTTP files, the old `000.conf` symlink or Certbot-generated `-le-ssl.conf` files, and no longer inspect or migrate old Certbot authenticators. Use the separately supplied local `apache_legacy` role for one-time cleanup, not as a permanent dependency. It is intentionally not included in this Git repository.
+This role accepts only its current site configuration keys. Unknown site keys, unsupported proxy route fields and unsupported authentication user fields fail preflight instead of being silently ignored. Use `configuration.variables` for custom application template variables. Before updating an existing deployment, convert its proxy definitions to explicit URLs, access rules to `access.users` and `access.allowed_ips`, DNS opt-outs to `dns_manage: false`, UserDir configuration to `apache_userdir`, and placement to `servers`. Use boolean `indexes` values. Keep `apache_purge_unmanaged_sites: false` until the complete inventory and registry ownership are verified.
 
-On servers that have not yet migrated, back up Apache configuration, disable/remove only the known old HTTP site definitions with `apache_legacy`, then run this role to install the shared redirect and current HTTPS sites. Run the legacy cleanup again after deployment if any Certbot-generated HTTPS files were retained pending a working replacement. Migrate explicitly selected existing renewal lineages only after the ACME webroot is reachable. Check `apache2ctl configtest` and `certbot renew --dry-run` before removing the temporary migration role from the playbook. Existing certificates, application data and databases are not deleted by the migration.
-
-1. Run initially with `apache_purge_unmanaged_sites: false`, and retain a copy of your existing site inventory.
-2. Remove `secure_only`: HTTPS is mandatory. Replace `noReplication` with `servers: [primary]`; the old key now fails preflight rather than silently deploying on every host.
-3. Replace application-specific `specific: vnstat` and database `files` placeholder lists with `configuration`. The role deliberately fails before deploying if these two obsolete keys remain. Define `interface_list` and `timezone` in application inventory if needed.
-4. If a proxy previously used implicit self-signed HTTPS, either configure a CA or explicitly set `proxy_verify_tls: false`. Migrate the PhotoPrism-specific WebSocket mapping to an explicit route if the generic upgrade is insufficient.
-5. Move formerly implicit PHP utilities and optional packages into `apache_extra_packages` or per-site `packages`. MariaDB and PyMySQL are installed for locally provisioned databases only.
-6. Consolidated paths: `apache_config_dir` replaces `apache_server_root`; `apache_dest_dir` replaces the old separate `apache_document_root` default. Override individual `document_root` where appropriate.
-7. Obsolete inactive settings removed: `apache_enablerepo`, `apache_create_vhosts`, `apache_vhosts_filename`, `apache_vhosts_template`, `apache_vhosts_ssl`, `apache_sites`, `apache_vhosts_path`, `apache_ssl_protocol`, `apache_ssl_cipher_suite`, `apache_remove_default_vhost` and the old destructive `apache_reset` task. `apache_global_vhost_settings`, `apache_options`, `apache_allow_override` and listeners are now used. SSL protocol/cipher overrides, if required, can be added with the appropriate Apache directives.
-8. Check certificate renewal, DNS, and application access after the first deployment. Enable automatic purge only once registered ownership is correct.
+One-time cleanup of old Apache infrastructure and certificate migration remain external to the role; the separately supplied local apache_legacy role is not a dependency and is not included here. Changing the inventory format does not itself migrate or delete application data, databases or certificates; the ordinary site lifecycle and opt-in cleanup rules above still apply.
 
 ## Tests
 

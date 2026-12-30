@@ -53,7 +53,7 @@
 {% if site.options is defined %}
         Options {{ site.options | join(' ') if site.options is not string else site.options }}
 {% elif site.indexes is defined %}
-        Options FollowSymLinks MultiViews{{ ' Indexes' if site.indexes | string | lower in ['true', 'yes', 'indexes'] else '' }}
+        Options FollowSymLinks MultiViews{{ ' Indexes' if site.indexes else '' }}
 {% else %}
         Options {{ apache_options | join(' ') if apache_options is not string else apache_options }}
 {% endif %}

@@ -25,9 +25,8 @@ apache_certbot_renewal: true
 # Optional systemd OnCalendar expression; empty uses the packaged schedule.
 apache_certbot_renewal_schedule: ""
 
-# Keep the old key-file-based DNS mechanism; DnsHost remains the inventory list
-# of authoritative DNS servers. Per-site webroot (legacy) or dns_manage: false
-# skips automatic DNS management.
+# DNS updates use the key file and DnsHost list of authoritative DNS servers.
+# Set dns_manage: false on a site to skip automatic DNS management.
 apache_dns_server: 127.0.0.1
 apache_dns_key: /etc/bind/rndc.key
 apache_dns_ttl: 3600
@@ -114,7 +113,7 @@ apache_analyze_extra_parameters: false
 #       allowed_ips: [10.8.0.0/24]
 #       users:
 #         - login: admin
-#           password: '{{ vault_apache_password }}'
+#           password: '{{ apache_password }}'
 #     # HTTPS backend policy (defaults shown; independent of public TLS):
 #     # proxy_verify_tls: true
 #     # proxy_verify_depth: 5
